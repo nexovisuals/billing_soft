@@ -15,6 +15,9 @@ import {
   deleteExtraShift,
   approveExtraShift,
   rejectExtraShift,
+  getAdvances,
+  recordAdvance,
+  deleteAdvance,
   getSalaryRecords,
   generateSalaries,
   markSalaryPaid,
@@ -47,6 +50,11 @@ router.put('/extra-shifts/:id', authenticate, requireRole([Role.ADMIN]), updateE
 router.delete('/extra-shifts/:id', authenticate, requireRole([Role.ADMIN]), deleteExtraShift);
 router.put('/extra-shifts/:id/approve', authenticate, requireRole([Role.ADMIN, Role.STAFF]), approveExtraShift);
 router.put('/extra-shifts/:id/reject', authenticate, requireRole([Role.ADMIN, Role.STAFF]), rejectExtraShift);
+
+// Advances
+router.get('/advances', authenticate, getAdvances);
+router.post('/advances', authenticate, requireRole([Role.ADMIN, Role.STAFF]), recordAdvance);
+router.delete('/advances/:id', authenticate, requireRole([Role.ADMIN]), deleteAdvance);
 
 // Salary Records & Calculation Engine
 router.get('/records', authenticate, getSalaryRecords);

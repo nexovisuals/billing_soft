@@ -16,6 +16,7 @@ import {
 import { UserSession } from '../types';
 import SlideOverDrawer from './common/SlideOverDrawer';
 import CustomSelect from './common/CustomSelect';
+import TablePagination, { usePagination } from './common/TablePagination';
 
 interface UserItem {
   id: string;
@@ -226,6 +227,8 @@ export const UserManager: React.FC<UserManagerProps> = ({ session }) => {
     return matchesRole && matchesSearch;
   });
 
+  const usersPagination = usePagination(filteredUsers, 10);
+
   const roleOptions = [
     { value: 'STAFF', label: 'Billing Staff', sublabel: 'Manages DCs, stock, billing, attendance' },
     { value: 'WORKER', label: 'Machine Operator', sublabel: 'Logs daily production, checks attendance & payslips' },
@@ -320,7 +323,7 @@ export const UserManager: React.FC<UserManagerProps> = ({ session }) => {
                   </td>
                 </tr>
               ) : (
-                filteredUsers.map((user) => {
+                usersPagination.paginatedItems.map((user) => {
                   const isAdmin = user.role === 'ADMIN';
                   const isStaff = user.role === 'STAFF';
                   const isWorker = user.role === 'WORKER';
@@ -417,6 +420,13 @@ export const UserManager: React.FC<UserManagerProps> = ({ session }) => {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={usersPagination.page}
+          pageSize={usersPagination.pageSize}
+          totalItems={usersPagination.totalItems}
+          onPageChange={usersPagination.setPage}
+          onPageSizeChange={usersPagination.setPageSize}
+        />
       </div>
 
       {/* Right-Side Slide-Over Drawer for Adding / Editing Users */}

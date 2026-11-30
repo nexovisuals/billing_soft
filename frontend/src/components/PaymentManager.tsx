@@ -11,13 +11,14 @@ import {
   CheckCircle2,
   AlertCircle,
   TrendingUp,
-  Receipt,
-  FileCheck
+  RotateCcw,
+  MinusCircle
 } from 'lucide-react';
 import { UserSession } from '../types';
 import SlideOverDrawer from './common/SlideOverDrawer';
 import CustomSelect from './common/CustomSelect';
 import CustomDatePicker from './common/CustomDatePicker';
+import TablePagination, { usePagination } from './common/TablePagination';
 
 interface PaymentItem {
   id: string;
@@ -25,6 +26,8 @@ interface PaymentItem {
   companyId: string;
   invoiceId?: string | null;
   amount: string | number;
+  creditAmount?: string | number;
+  debitAmount?: string | number;
   paymentMode: string;
   referenceNo?: string | null;
   remarks?: string | null;
@@ -67,6 +70,9 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
   const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [summary, setSummary] = useState({
     totalCollected: 0,
+    totalCredit: 0,
+    totalDebit: 0,
+    totalAllEntries: 0,
     totalTransactions: 0,
     thisMonthCollected: 0,
   });
@@ -84,8 +90,12 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
   // Form Fields
   const [selectedCompanyId, setSelectedCompanyId] = useState('');
   const [customerInvoices, setCustomerInvoices] = useState<CustomerInvoiceOption[]>([]);
+  const [companyTotalInvoiced, setCompanyTotalInvoiced] = useState<number>(0);
+  const [companyPreviousBalance, setCompanyPreviousBalance] = useState<number>(0);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState('');
   const [amount, setAmount] = useState<number | ''>('');
+  const [creditAmount, setCreditAmount] = useState<number | ''>('');
+  const [debitAmount, setDebitAmount] = useState<number | ''>('');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
   const [paymentMode, setPaymentMode] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
@@ -129,11 +139,13 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
     fetchData();
   }, [session.token]);
 
-  // When company is chosen, fetch their pending invoices
+  // When company is chosen, fetch their invoices and compute previous balance
   const handleCompanySelect = async (companyId: string) => {
     setSelectedCompanyId(companyId);
     setSelectedInvoiceId('');
     setCustomerInvoices([]);
+    setCompanyTotalInvoiced(0);
+    setCompanyPreviousBalance(0);
     if (!companyId) return;
 
     try {
@@ -142,10 +154,21 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
       });
       if (res.ok) {
         const data = await res.json();
-        const pending = (data.invoices || []).filter(
-          (inv: any) => inv.status !== 'CANCELLED' && inv.status !== 'PAID'
-        );
+        const activeInvoices = (data.invoices || []).filter((inv: any) => inv.status !== 'CANCELLED');
+        const pending = activeInvoices.filter((inv: any) => inv.status !== 'PAID');
         setCustomerInvoices(pending);
+
+        const totalInv = activeInvoices.reduce((acc: number, inv: any) => acc + Number(inv.totalAmount || 0), 0);
+        const totalInvDue = activeInvoices.reduce((acc: number, inv: any) => acc + Number(inv.balanceDue || 0), 0);
+        const unlinkedPaymentsNet = payments
+          .filter((p) => p.companyId === companyId && !p.invoiceId)
+          .reduce(
+            (acc, p) => acc + Number(p.amount || 0) + Number(p.creditAmount || 0) - Number(p.debitAmount || 0),
+            0
+          );
+
+        setCompanyTotalInvoiced(totalInv);
+        setCompanyPreviousBalance(Math.max(0, Math.round((totalInvDue - unlinkedPaymentsNet) * 100) / 100));
       }
     } catch (err) {
       console.error('Failed to fetch company invoices:', err);
@@ -158,7 +181,11 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
     setSelectedCompanyId('');
     setSelectedInvoiceId('');
     setCustomerInvoices([]);
+    setCompanyTotalInvoiced(0);
+    setCompanyPreviousBalance(0);
     setAmount('');
+    setCreditAmount('');
+    setDebitAmount('');
     setPaymentDate(new Date().toISOString().split('T')[0]);
     setPaymentMode('');
     setReferenceNo('');
@@ -171,7 +198,9 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
     setEditingPaymentId(pay.id);
     await handleCompanySelect(pay.companyId);
     setSelectedInvoiceId(pay.invoiceId || '');
-    setAmount(Number(pay.amount));
+    setAmount(Number(pay.amount) || '');
+    setCreditAmount(Number(pay.creditAmount) || '');
+    setDebitAmount(Number(pay.debitAmount) || '');
     setPaymentDate(pay.paymentDate ? pay.paymentDate.split('T')[0] : new Date().toISOString().split('T')[0]);
     setPaymentMode(pay.paymentMode || '');
     setReferenceNo(pay.referenceNo || '');
@@ -190,10 +219,14 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
     }
   };
 
-  // Submit payment
+  // Submit payment with credit and debit
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+
+    const numAmount = Number(amount) || 0;
+    const numCredit = Number(creditAmount) || 0;
+    const numDebit = Number(debitAmount) || 0;
 
     if (!selectedCompanyId) {
       setFormError('Please select a customer company');
@@ -203,8 +236,8 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
       setFormError('Please select a payment mode');
       return;
     }
-    if (!amount || amount <= 0) {
-      setFormError('Payment amount must be greater than zero');
+    if (numAmount <= 0 && numCredit <= 0 && numDebit <= 0) {
+      setFormError('Enter at least one non-zero Amount, Credit, or Debit value');
       return;
     }
 
@@ -224,7 +257,9 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
         body: JSON.stringify({
           companyId: selectedCompanyId,
           invoiceId: selectedInvoiceId || undefined,
-          amount: Number(amount),
+          amount: numAmount,
+          creditAmount: numCredit,
+          debitAmount: numDebit,
           paymentDate,
           paymentMode,
           referenceNo: referenceNo || undefined,
@@ -239,7 +274,7 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
 
       setNotification({
         type: 'success',
-        message: data.message || `Payment saved successfully`,
+        message: data.message || (editingPaymentId ? 'Payment updated successfully' : 'Payment recorded successfully'),
       });
       setModalOpen(false);
       setEditingPaymentId(null);
@@ -289,13 +324,22 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
       (pay.invoice?.invoiceNumber && pay.invoice.invoiceNumber.toLowerCase().includes(searchTerm.toLowerCase())) ||
       pay.paymentMode.toLowerCase().includes(searchTerm.toLowerCase());
 
-    const matchesMode =
-      modeFilter === 'ALL' || pay.paymentMode.toLowerCase().includes(modeFilter.toLowerCase());
+    const isCreditNote = pay.paymentMode === 'Credit Note';
+    const isDebitNote = pay.paymentMode === 'Debit Note';
+    const isStandardPayment = !isCreditNote && !isDebitNote;
+
+    let matchesMode = true;
+    if (modeFilter === 'PAYMENTS') matchesMode = isStandardPayment;
+    else if (modeFilter === 'CREDIT_NOTE') matchesMode = isCreditNote;
+    else if (modeFilter === 'DEBIT_NOTE') matchesMode = isDebitNote;
+    else if (modeFilter !== 'ALL') {
+      matchesMode = pay.paymentMode.toLowerCase().includes(modeFilter.toLowerCase());
+    }
 
     return matchesSearch && matchesMode;
   });
 
-  const selectedInv = customerInvoices.find(i => i.id === selectedInvoiceId);
+  const paymentsPagination = usePagination(filteredPayments, 10);
 
   return (
     <div className="space-y-6">
@@ -331,7 +375,7 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
       </AnimatePresence>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="p-3.5 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-card">
           <div className="flex items-center justify-between">
             <span className="text-[10px] sm:text-xs font-medium text-slate-500 uppercase tracking-wider truncate">
@@ -345,34 +389,49 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
             <span className="text-lg sm:text-2xl font-semibold text-slate-900 tracking-tight">
               ₹{summary.totalCollected.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
             </span>
-            <span className="text-[10px] sm:text-xs text-slate-500 ml-1.5 sm:ml-2">all-time realized</span>
+            <span className="text-[10px] sm:text-xs text-slate-500 ml-1.5 sm:ml-2">bank & cash</span>
           </div>
         </div>
 
         <div className="p-3.5 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-card">
           <div className="flex items-center justify-between">
             <span className="text-[10px] sm:text-xs font-medium text-slate-500 uppercase tracking-wider truncate">
-              Collections (This Month)
+              Total Credit
             </span>
-            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-800 shrink-0">
-              <Receipt className="w-4 h-4" />
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
+              <RotateCcw className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-2 sm:mt-3">
             <span className="text-lg sm:text-2xl font-semibold text-slate-900 tracking-tight">
-              ₹{summary.thisMonthCollected.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+              ₹{(summary.totalCredit || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
             </span>
-            <span className="text-[10px] sm:text-xs text-slate-500 ml-1.5 sm:ml-2">current cycle</span>
           </div>
         </div>
 
-        <div className="col-span-2 md:col-span-1 p-3.5 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-card">
+        <div className="p-3.5 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-card">
           <div className="flex items-center justify-between">
             <span className="text-[10px] sm:text-xs font-medium text-slate-500 uppercase tracking-wider truncate">
-              Total Receipts Recorded
+              Total Debit
+            </span>
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 shrink-0">
+              <MinusCircle className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="mt-2 sm:mt-3">
+            <span className="text-lg sm:text-2xl font-semibold text-slate-900 tracking-tight">
+              ₹{(summary.totalDebit || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+            </span>
+          </div>
+        </div>
+
+        <div className="p-3.5 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-card">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] sm:text-xs font-medium text-slate-500 uppercase tracking-wider truncate">
+              Total Records Logged
             </span>
             <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-800 shrink-0">
-              <FileCheck className="w-4 h-4" />
+              <CreditCard className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-2 sm:mt-3">
@@ -385,53 +444,51 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
       </div>
 
       {/* Control Bar: Filters, Search, and Action Button */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
         {/* Mode Filter Pills */}
-        <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 border border-slate-200/80 overflow-x-auto max-w-full">
-          {(['ALL', 'NEFT', 'UPI', 'CHEQUE', 'CASH'] as const).map(mode => (
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200/80">
+          {[
+            { id: 'ALL', label: 'All' },
+            { id: 'NEFT', label: 'NEFT / RTGS' },
+            { id: 'UPI', label: 'UPI / GPay' },
+            { id: 'CHEQUE', label: 'Cheque' },
+            { id: 'CASH', label: 'Cash' },
+          ].map((pill) => (
             <button
-              key={mode}
-              onClick={() => setModeFilter(mode)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
-                modeFilter === mode
+              key={pill.id}
+              onClick={() => setModeFilter(pill.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+                modeFilter === pill.id
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              {mode === 'ALL'
-                ? 'All Modes'
-                : mode === 'NEFT'
-                ? 'NEFT / RTGS'
-                : mode === 'UPI'
-                ? 'UPI / GPay'
-                : mode === 'CHEQUE'
-                ? 'Cheque'
-                : 'Cash'}
+              {pill.label}
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           {/* Search Input */}
-          <div className="relative flex-1 md:w-72">
+          <div className="relative flex-1 sm:w-64">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search company, UTR, invoice..."
+              placeholder="Search company, ref, invoice..."
               value={searchTerm}
-              onChange={e => setSearchTerm(e.target.value)}
+              onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full pl-9 pr-4 py-2 rounded-2xl bg-white border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-300 shadow-sm"
             />
           </div>
 
-          {/* Record Payment Button */}
+          {/* Single Record Action */}
           {(session.role === 'ADMIN' || session.role === 'STAFF') && (
             <button
-              onClick={handleOpenModal}
-              className="flex items-center gap-2 px-4 py-2 rounded-2xl bg-white border border-slate-300 text-slate-900 text-xs font-semibold hover:bg-slate-50 hover:border-slate-400 transition-all shadow-2xs whitespace-nowrap shrink-0"
+              onClick={() => handleOpenModal()}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-white border border-slate-300 text-slate-900 text-xs font-semibold hover:bg-slate-50 hover:border-slate-400 transition-all shadow-2xs whitespace-nowrap shrink-0"
             >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>Record Customer Payment</span>
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>Record Payment</span>
             </button>
           )}
         </div>
@@ -449,6 +506,8 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
                 <th className="py-3.5 px-4 whitespace-nowrap text-left">Payment Mode</th>
                 <th className="py-3.5 px-4 whitespace-nowrap text-left">Reference Number</th>
                 <th className="py-3.5 px-4 text-left whitespace-nowrap">Amount (₹)</th>
+                <th className="py-3.5 px-4 text-left whitespace-nowrap">Credit (₹)</th>
+                <th className="py-3.5 px-4 text-left whitespace-nowrap">Debit (₹)</th>
                 <th className="py-3.5 px-4 text-left whitespace-nowrap">Remaining Balance (₹)</th>
                 <th className="py-3.5 px-4 text-left whitespace-nowrap">Actions</th>
               </tr>
@@ -456,19 +515,19 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400 whitespace-nowrap">
+                  <td colSpan={10} className="py-12 text-center text-slate-400 whitespace-nowrap">
                     Loading payments ledger...
                   </td>
                 </tr>
               ) : filteredPayments.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-400 whitespace-nowrap">
+                  <td colSpan={10} className="py-12 text-center text-slate-400 whitespace-nowrap">
                     <CreditCard className="w-8 h-8 mx-auto mb-2 text-slate-300" />
-                    No customer payments recorded yet. Click "+ Record Customer Payment" to log bank remittances.
+                    No customer payments recorded yet. Click "Record Payment" to log an entry.
                   </td>
                 </tr>
               ) : (
-                filteredPayments.map(pay => (
+                paymentsPagination.paginatedItems.map(pay => (
                   <tr key={pay.id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="py-3 px-4 text-slate-600 font-medium whitespace-nowrap">
                       {new Date(pay.paymentDate).toLocaleDateString('en-IN', {
@@ -496,15 +555,27 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
                       )}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
-                      <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                      <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold border bg-slate-100 text-slate-700 border-slate-200">
                         {pay.paymentMode}
                       </span>
                     </td>
                     <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                       {pay.referenceNo || '—'}
                     </td>
-                    <td className="py-3 px-4 text-left font-semibold text-emerald-700 text-xs whitespace-nowrap">
-                      +₹{parseFloat(pay.amount.toString()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    <td className="py-3 px-4 text-left font-semibold text-xs whitespace-nowrap text-emerald-700">
+                      {Number(pay.amount || 0) > 0
+                        ? `₹${parseFloat(pay.amount.toString()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                        : '—'}
+                    </td>
+                    <td className="py-3 px-4 text-left font-semibold text-xs whitespace-nowrap text-slate-700">
+                      {Number(pay.creditAmount || 0) > 0
+                        ? `₹${parseFloat((pay.creditAmount || 0).toString()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                        : '—'}
+                    </td>
+                    <td className="py-3 px-4 text-left font-semibold text-xs whitespace-nowrap text-slate-700">
+                      {Number(pay.debitAmount || 0) > 0
+                        ? `₹${parseFloat((pay.debitAmount || 0).toString()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}`
+                        : '—'}
                     </td>
                     <td className="py-3 px-4 text-left whitespace-nowrap">
                       {pay.invoice ? (
@@ -556,6 +627,13 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={paymentsPagination.page}
+          pageSize={paymentsPagination.pageSize}
+          totalItems={paymentsPagination.totalItems}
+          onPageChange={paymentsPagination.setPage}
+          onPageSizeChange={paymentsPagination.setPageSize}
+        />
       </div>
 
       {/* Record Payment Slide-Over Drawer */}
@@ -563,7 +641,7 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingPaymentId ? "Edit Customer Payment" : "Add Customer Payment"}
-        subtitle="Log bank transfer, UPI, or cheque payment against invoices"
+        subtitle="Log bank transfer, UPI, cheque, credit, or debit against customer balance"
         footer={
           <>
             <button
@@ -579,7 +657,7 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
               disabled={loading}
               className="px-5 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-900 text-xs font-semibold hover:bg-slate-50 hover:border-slate-400 disabled:opacity-50 active:scale-95 transition-all shadow-2xs whitespace-nowrap"
             >
-              {loading ? 'Saving...' : editingPaymentId ? 'Update Payment Receipt' : 'Record Payment Receipt'}
+              {loading ? 'Saving...' : editingPaymentId ? 'Update Payment' : 'Record Payment'}
             </button>
           </>
         }
@@ -608,6 +686,35 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
             />
           </div>
 
+          {/* Company Previous Balance Summary */}
+          {selectedCompanyId && (
+            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Total Invoiced:</span>
+                <span className="font-semibold text-slate-900">
+                  ₹{companyTotalInvoiced.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-700 font-medium">Previous Balance:</span>
+                <span className={`font-bold ${companyPreviousBalance <= 0 ? 'text-emerald-700' : 'text-slate-900'}`}>
+                  ₹{companyPreviousBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+              {((Number(amount) || 0) > 0 || (Number(creditAmount) || 0) > 0 || (Number(debitAmount) || 0) > 0) && (
+                <div className="flex items-center justify-between border-t border-dashed border-slate-200 pt-1.5">
+                  <span className="text-slate-700 font-medium">New Balance After Entry:</span>
+                  <span className="font-bold text-slate-900">
+                    ₹{Math.max(
+                      0,
+                      companyPreviousBalance - (Number(amount) || 0) - (Number(creditAmount) || 0) + (Number(debitAmount) || 0)
+                    ).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Select Invoice */}
           {selectedCompanyId && (
             <div>
@@ -634,15 +741,15 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
-                Amount (₹) *
+                Amount (₹)
               </label>
               <input
                 type="number"
                 step="0.01"
-                min="1"
-                required
+                min="0"
+                placeholder="0.00"
                 value={amount}
-                onChange={(e) => setAmount(parseFloat(e.target.value) || '')}
+                onChange={(e) => setAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-900 focus:border-slate-300 outline-none"
               />
             </div>
@@ -659,46 +766,38 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
             </div>
           </div>
 
-          {/* Real-time Invoice Balance Card */}
-          {selectedInv && (
-            <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500">Invoice Total:</span>
-                <span className="font-semibold text-slate-900">
-                  ₹{parseFloat(selectedInv.totalAmount.toString()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500">Already Paid:</span>
-                <span className="font-medium text-emerald-700">
-                  ₹{parseFloat(selectedInv.paidAmount.toString()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                </span>
-              </div>
-              <div className="flex items-center justify-between border-t border-slate-200 pt-1.5">
-                <span className="text-slate-700 font-medium">Current Balance Due:</span>
-                <span className="font-bold text-slate-900">
-                  ₹{parseFloat(selectedInv.balanceDue.toString()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                </span>
-              </div>
-              {typeof amount === 'number' && amount > 0 && (
-                <div className="flex items-center justify-between border-t border-dashed border-slate-200 pt-1.5">
-                  <span className="text-slate-700 font-medium">Remaining After This Payment:</span>
-                  <span
-                    className={`font-bold ${
-                      Math.max(0, parseFloat(selectedInv.balanceDue.toString()) - amount) <= 0
-                        ? 'text-emerald-700'
-                        : 'text-amber-700'
-                    }`}
-                  >
-                    ₹{Math.max(0, parseFloat(selectedInv.balanceDue.toString()) - amount).toLocaleString('en-IN', {
-                      minimumFractionDigits: 2,
-                    })}
-                    {parseFloat(selectedInv.balanceDue.toString()) - amount <= 0 && ' (Fully Settled)'}
-                  </span>
-                </div>
-              )}
+          {/* Credit & Debit Fields */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
+                Credit (₹)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                value={creditAmount}
+                onChange={(e) => setCreditAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-900 focus:border-slate-300 outline-none"
+              />
             </div>
-          )}
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
+                Debit (₹)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                placeholder="0.00"
+                value={debitAmount}
+                onChange={(e) => setDebitAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-900 focus:border-slate-300 outline-none"
+              />
+            </div>
+          </div>
 
           {/* Payment Mode & Reference */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -727,6 +826,7 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
               </label>
               <input
                 type="text"
+                placeholder="e.g. UTR / Cheque No"
                 value={referenceNo}
                 onChange={(e) => setReferenceNo(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 font-mono focus:border-slate-300 outline-none"
@@ -740,6 +840,7 @@ export default function PaymentManager({ session }: PaymentManagerProps) {
             </label>
             <input
               type="text"
+              placeholder="Optional remarks"
               value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-900 focus:border-slate-300 outline-none"

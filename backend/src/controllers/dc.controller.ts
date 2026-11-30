@@ -31,8 +31,8 @@ export async function getNextDcNumber(): Promise<number> {
     orderBy: { dcNumber: 'desc' },
     select: { dcNumber: true },
   });
-  // If no DCs exist yet, we can start from 368 (matching the physical sample) or 1
-  return lastDc ? lastDc.dcNumber + 1 : 368;
+  // Start sequential DC numbering from 1 (formatted as 001, 002, ...)
+  return lastDc ? lastDc.dcNumber + 1 : 1;
 }
 
 // GET /api/dcs/next-number - Returns the next sequential DC number
@@ -74,6 +74,21 @@ export async function getDeliveryChallans(req: AuthRequest, res: Response): Prom
         invoice: {
           select: { id: true, invoiceNumber: true, invoiceDate: true },
         },
+        allocations: {
+          include: {
+            receipt: {
+              select: {
+                id: true,
+                challanNumber: true,
+                receiptDate: true,
+                materialName: true,
+                quantity: true,
+                consumedQty: true,
+                uom: true,
+              },
+            },
+          },
+        },
       },
       orderBy: { dcNumber: 'desc' },
       take: 100,
@@ -99,6 +114,11 @@ export async function getDeliveryChallanById(req: AuthRequest, res: Response): P
           include: { material: true },
         },
         invoice: true,
+        allocations: {
+          include: {
+            receipt: true,
+          },
+        },
       },
     });
 
@@ -112,6 +132,70 @@ export async function getDeliveryChallanById(req: AuthRequest, res: Response): P
     console.error('getDeliveryChallanById error:', error);
     res.status(500).json({ error: 'Failed to retrieve DC details' });
   }
+}
+
+// FIFO Helper: Allocate outward DC quantity against Customer DCs in date order (oldest first)
+async function allocateCustomerDCsFIFO(tx: any, dcId: string, companyId: string, totalQty: number): Promise<string> {
+  if (totalQty <= 0) return '';
+  const receipts = await tx.rawMaterialReceipt.findMany({
+    where: { companyId },
+    orderBy: [{ receiptDate: 'asc' }, { createdAt: 'asc' }],
+  });
+
+  let needed = totalQty;
+  const parts: string[] = [];
+
+  for (const r of receipts) {
+    if (needed <= 0) break;
+    const total = Number(r.quantity);
+    const consumed = Number(r.consumedQty || 0);
+    const available = Math.round((total - consumed) * 1000) / 1000;
+    if (available <= 0) continue;
+
+    const take = Math.round(Math.min(needed, available) * 1000) / 1000;
+    await tx.rawMaterialReceipt.update({
+      where: { id: r.id },
+      data: { consumedQty: Math.round((consumed + take) * 1000) / 1000 },
+    });
+
+    await tx.dCReceiptAllocation.create({
+      data: {
+        dcId,
+        receiptId: r.id,
+        allocatedQty: take,
+      },
+    });
+
+    const label = r.challanNumber || new Date(r.receiptDate).toLocaleDateString('en-IN');
+    parts.push(`${label} (${take})`);
+    needed = Math.round((needed - take) * 1000) / 1000;
+  }
+
+  const refStr = parts.join(', ');
+  await tx.deliveryChallan.update({
+    where: { id: dcId },
+    data: { customerDcRef: refStr || null },
+  });
+  return refStr;
+}
+
+// FIFO Helper: Reverse allocations when DC is edited or cancelled
+async function reverseCustomerDCAllocations(tx: any, dcId: string): Promise<void> {
+  const allocations = await tx.dCReceiptAllocation.findMany({
+    where: { dcId },
+    include: { receipt: true },
+  });
+
+  for (const alloc of allocations) {
+    const curConsumed = Number(alloc.receipt.consumedQty || 0);
+    const newConsumed = Math.max(0, Math.round((curConsumed - Number(alloc.allocatedQty)) * 1000) / 1000);
+    await tx.rawMaterialReceipt.update({
+      where: { id: alloc.receiptId },
+      data: { consumedQty: newConsumed },
+    });
+  }
+
+  await tx.dCReceiptAllocation.deleteMany({ where: { dcId } });
 }
 
 // POST /api/dcs - Create new Delivery Challan
@@ -177,6 +261,9 @@ export async function createDeliveryChallan(req: AuthRequest, res: Response): Pr
 
       const totalDispatchedPieces = data.items.reduce((sum, item) => sum + item.quantity, 0);
 
+      // Allocate Customer DCs in FIFO date order
+      await allocateCustomerDCsFIFO(tx, createdDc.id, data.companyId, totalDispatchedPieces);
+
       await tx.companyStockLedger.create({
         data: {
           companyId: data.companyId,
@@ -241,7 +328,8 @@ export async function updateDeliveryChallan(req: AuthRequest, res: Response): Pr
     }
 
     const updated = await prisma.$transaction(async (tx) => {
-      // Delete old items and insert updated items
+      // Reverse old customer DC allocations & delete old items
+      await reverseCustomerDCAllocations(tx, id);
       await tx.dCItem.deleteMany({
         where: { dcId: id },
       });
@@ -273,6 +361,9 @@ export async function updateDeliveryChallan(req: AuthRequest, res: Response): Pr
           items: true,
         },
       });
+
+      const totalQty = data.items.reduce((sum, item) => sum + item.quantity, 0);
+      await allocateCustomerDCsFIFO(tx, id, data.companyId, totalQty);
 
       await tx.auditLog.create({
         data: {
@@ -320,12 +411,16 @@ export async function cancelDeliveryChallan(req: AuthRequest, res: Response): Pr
       return;
     }
 
-    const cancelledDc = await prisma.deliveryChallan.update({
-      where: { id },
-      data: {
-        status: DCStatus.CANCELLED,
-        remarks: dc.remarks ? `${dc.remarks} [CANCELLED: ${reason || 'Admin request'}]` : `[CANCELLED: ${reason || 'Admin request'}]`,
-      },
+    const cancelledDc = await prisma.$transaction(async (tx) => {
+      await reverseCustomerDCAllocations(tx, id);
+      return tx.deliveryChallan.update({
+        where: { id },
+        data: {
+          status: DCStatus.CANCELLED,
+          customerDcRef: null,
+          remarks: dc.remarks ? `${dc.remarks} [CANCELLED: ${reason || 'Admin request'}]` : `[CANCELLED: ${reason || 'Admin request'}]`,
+        },
+      });
     });
 
     await prisma.auditLog.create({

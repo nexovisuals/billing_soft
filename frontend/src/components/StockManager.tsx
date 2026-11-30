@@ -5,7 +5,6 @@ import {
   Plus,
   Search,
   Building2,
-  Truck,
   ArrowDownLeft,
   ArrowUpRight,
   X,
@@ -18,6 +17,7 @@ import { UserSession } from '../types';
 import SlideOverDrawer from './common/SlideOverDrawer';
 import CustomSelect from './common/CustomSelect';
 import CustomUnitSelect, { saveCustomUnit } from './common/CustomUnitSelect';
+import TablePagination, { usePagination } from './common/TablePagination';
 
 interface StockSummaryItem {
   companyId: string;
@@ -28,11 +28,34 @@ interface StockSummaryItem {
   challansCount: number;
 }
 
+interface MaterialOption {
+  id: string;
+  productName: string;
+  productNumber?: string | null;
+  drawingNumber?: string | null;
+  partNumber?: string | null;
+  hsnSacCode: string;
+  rate: string | number;
+  gstRate: string | number;
+  uom: string;
+  companyId?: string | null;
+  company?: { id: string; name: string } | null;
+  isActive: boolean;
+}
+
 interface RawMaterialReceipt {
   id: string;
   receiptDate: string;
+  materialId?: string | null;
   materialName: string;
+  productNumber?: string | null;
+  drawingNumber?: string | null;
   partNumber?: string | null;
+  hsnSacCode?: string | null;
+  rate?: string | number;
+  gstRate?: string | number;
+  gstAmount?: string | number;
+  totalAmount?: string | number;
   quantity: string | number;
   uom: string;
   challanNumber?: string | null;
@@ -42,6 +65,24 @@ interface RawMaterialReceipt {
     id: string;
     name: string;
   };
+}
+
+interface InwardDCItem {
+  id: string;
+  challanNumber: string;
+  materialId: string;
+  companyId: string;
+  materialName: string;
+  productNumber: string;
+  drawingNumber: string;
+  partNumber: string;
+  hsnSacCode: string;
+  uom: string;
+  rate: number;
+  gstRate: number;
+  quantity: string;
+  vehicleNumber: string;
+  remarks: string;
 }
 
 interface StockLedgerEntry {
@@ -69,6 +110,7 @@ export default function StockManager({ session }: StockManagerProps) {
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>('');
   const [selectedCompanyBalance, setSelectedCompanyBalance] = useState<number>(0);
   const [companies, setCompanies] = useState<Array<{ id: string; name: string }>>([]);
+  const [materials, setMaterials] = useState<MaterialOption[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -77,17 +119,26 @@ export default function StockManager({ session }: StockManagerProps) {
   const [adjustModalOpen, setAdjustModalOpen] = useState(false);
   const [editingReceiptId, setEditingReceiptId] = useState<string | null>(null);
 
-  // Inward Form State
-  const [inwardForm, setInwardForm] = useState({
-    companyId: '',
-    materialName: '',
-    partNumber: '',
-    quantity: '',
-    uom: '',
+  const createDefaultDCItem = (seed?: Partial<InwardDCItem>): InwardDCItem => ({
+    id: `dc-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
     challanNumber: '',
-    vehicleNumber: '',
+    materialId: '',
+    companyId: seed?.companyId || '',
+    materialName: '',
+    productNumber: '',
+    drawingNumber: '',
+    partNumber: '',
+    hsnSacCode: '',
+    uom: '',
+    rate: 0,
+    gstRate: 18,
+    quantity: '',
+    vehicleNumber: seed?.vehicleNumber || '',
     remarks: '',
   });
+
+  // Inward Multi-DC Form State
+  const [inwardItems, setInwardItems] = useState<InwardDCItem[]>([createDefaultDCItem()]);
 
   // Adjust Form State - Start empty by default
   const [adjustForm, setAdjustForm] = useState({
@@ -101,11 +152,26 @@ export default function StockManager({ session }: StockManagerProps) {
   const [formError, setFormError] = useState<string | null>(null);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Fetch summaries and companies on mount
+  // Fetch summaries, companies and materials on mount
   useEffect(() => {
     fetchStockSummary();
     fetchReceipts();
+    fetchMaterials();
   }, []);
+
+  const fetchMaterials = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/materials`, {
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      const data = await res.json();
+      if (res.ok && data.materials) {
+        setMaterials(data.materials.filter((m: MaterialOption) => m.isActive));
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   const fetchStockSummary = async () => {
     try {
@@ -163,87 +229,177 @@ export default function StockManager({ session }: StockManagerProps) {
     fetchLedger(id);
   };
 
+  const handleInwardMaterialChange = (index: number, matId: string) => {
+    const mat = materials.find((m) => m.id === matId);
+    setInwardItems((prev) => {
+      const updated = [...prev];
+      if (!mat) {
+        updated[index] = {
+          ...updated[index],
+          materialId: '',
+          materialName: '',
+          productNumber: '',
+          drawingNumber: '',
+          partNumber: '',
+          hsnSacCode: '',
+          uom: '',
+          rate: 0,
+          gstRate: 18,
+        };
+      } else {
+        updated[index] = {
+          ...updated[index],
+          materialId: mat.id,
+          companyId: mat.companyId || updated[index].companyId,
+          materialName: mat.productName,
+          productNumber: mat.productNumber || '',
+          drawingNumber: mat.drawingNumber || '',
+          partNumber: mat.partNumber || '',
+          hsnSacCode: mat.hsnSacCode || '',
+          uom: mat.uom || 'nos',
+          rate: Number(mat.rate || 0),
+          gstRate: Number(mat.gstRate ?? 18),
+        };
+      }
+      return updated;
+    });
+  };
+
+  const updateInwardField = (index: number, field: keyof InwardDCItem, val: any) => {
+    setInwardItems((prev) => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], [field]: val };
+      return updated;
+    });
+  };
+
+  const addInwardDCRow = () => {
+    const last = inwardItems[inwardItems.length - 1];
+    setInwardItems((prev) => [...prev, createDefaultDCItem(last)]);
+  };
+
+  const removeInwardDCRow = (index: number) => {
+    if (inwardItems.length <= 1) return;
+    setInwardItems((prev) => prev.filter((_, i) => i !== index));
+  };
+
   const openEditReceipt = (rec: RawMaterialReceipt) => {
     setEditingReceiptId(rec.id);
-    setInwardForm({
-      companyId: rec.company.id,
-      materialName: rec.materialName,
-      partNumber: rec.partNumber || '',
-      quantity: rec.quantity.toString(),
-      uom: rec.uom || '',
-      challanNumber: rec.challanNumber || '',
-      vehicleNumber: rec.vehicleNumber || '',
-      remarks: rec.remarks || '',
-    });
+    setInwardItems([
+      {
+        id: rec.id,
+        challanNumber: rec.challanNumber || '',
+        materialId: rec.materialId || '',
+        companyId: rec.company.id,
+        materialName: rec.materialName,
+        productNumber: rec.productNumber || '',
+        drawingNumber: rec.drawingNumber || '',
+        partNumber: rec.partNumber || '',
+        hsnSacCode: rec.hsnSacCode || '',
+        uom: rec.uom || 'nos',
+        rate: Number(rec.rate || 0),
+        gstRate: Number(rec.gstRate ?? 18),
+        quantity: rec.quantity.toString(),
+        vehicleNumber: rec.vehicleNumber || '',
+        remarks: rec.remarks || '',
+      },
+    ]);
     setFormError(null);
     setInwardModalOpen(true);
   };
 
   const handleInwardSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inwardForm.companyId || !inwardForm.materialName || !inwardForm.quantity) {
-      setFormError('Company, raw material name, and quantity are required.');
-      return;
+    for (let i = 0; i < inwardItems.length; i++) {
+      const it = inwardItems[i];
+      const prefix = inwardItems.length > 1 ? `DC #${i + 1}: ` : '';
+      if (!it.challanNumber.trim()) {
+        setFormError(`${prefix}Customer DC Number is required.`);
+        return;
+      }
+      if (!it.materialId && !it.materialName.trim()) {
+        setFormError(`${prefix}Please select a material.`);
+        return;
+      }
+      if (!it.companyId) {
+        setFormError(`${prefix}Please select a customer company.`);
+        return;
+      }
+      if (!it.quantity || parseFloat(it.quantity) <= 0) {
+        setFormError(`${prefix}Quantity must be greater than 0.`);
+        return;
+      }
     }
 
     try {
-      if (!inwardForm.companyId) {
-        setFormError('Please select a customer company.');
-        return;
-      }
-      if (!inwardForm.uom.trim()) {
-        setFormError('Please select a unit of measurement.');
-        return;
-      }
-
       setFormError(null);
-      const url = editingReceiptId
-        ? `${API_BASE_URL}/api/stock/receipts/${editingReceiptId}`
-        : `${API_BASE_URL}/api/stock/receipts`;
-      const method = editingReceiptId ? 'PUT' : 'POST';
 
-      const res = await fetch(url, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.token}`,
-        },
-        body: JSON.stringify({
-          ...inwardForm,
-          uom: inwardForm.uom || 'kg',
-          quantity: parseFloat(inwardForm.quantity),
-        }),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Failed to record receipt');
+      if (editingReceiptId) {
+        const it = inwardItems[0];
+        const res = await fetch(`${API_BASE_URL}/api/stock/receipts/${editingReceiptId}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.token}`,
+          },
+          body: JSON.stringify({
+            companyId: it.companyId,
+            materialId: it.materialId || undefined,
+            materialName: it.materialName,
+            productNumber: it.productNumber || undefined,
+            drawingNumber: it.drawingNumber || undefined,
+            partNumber: it.partNumber || undefined,
+            hsnSacCode: it.hsnSacCode || undefined,
+            rate: it.rate,
+            gstRate: it.gstRate,
+            uom: it.uom || 'nos',
+            quantity: parseFloat(it.quantity),
+            challanNumber: it.challanNumber,
+            vehicleNumber: it.vehicleNumber || undefined,
+            remarks: it.remarks || undefined,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to update receipt');
+        setNotification({ type: 'success', message: 'Inward raw material updated successfully!' });
+      } else {
+        for (const it of inwardItems) {
+          const res = await fetch(`${API_BASE_URL}/api/stock/receipts`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${session.token}`,
+            },
+            body: JSON.stringify({
+              companyId: it.companyId,
+              materialId: it.materialId || undefined,
+              materialName: it.materialName,
+              productNumber: it.productNumber || undefined,
+              drawingNumber: it.drawingNumber || undefined,
+              partNumber: it.partNumber || undefined,
+              hsnSacCode: it.hsnSacCode || undefined,
+              rate: it.rate,
+              gstRate: it.gstRate,
+              uom: it.uom || 'nos',
+              quantity: parseFloat(it.quantity),
+              challanNumber: it.challanNumber,
+              vehicleNumber: it.vehicleNumber || undefined,
+              remarks: it.remarks || undefined,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Failed to record receipt');
+        }
+        setNotification({
+          type: 'success',
+          message: `${inwardItems.length} customer ${inwardItems.length === 1 ? 'DC' : 'DCs'} recorded successfully!`,
+        });
       }
 
-      if (inwardForm.uom) {
-        saveCustomUnit(inwardForm.uom);
-      }
-
-      setNotification({
-        type: 'success',
-        message: editingReceiptId
-          ? 'Inward raw material updated successfully!'
-          : `Inward raw material recorded! New Balance: ${data.newBalance || ''} ${inwardForm.uom || ''}`.trim(),
-      });
       setTimeout(() => setNotification(null), 3500);
-
       setInwardModalOpen(false);
       setEditingReceiptId(null);
-      setInwardForm({
-        companyId: '',
-        materialName: '',
-        partNumber: '',
-        quantity: '',
-        uom: '',
-        challanNumber: '',
-        vehicleNumber: '',
-        remarks: '',
-      });
+      setInwardItems([createDefaultDCItem()]);
       fetchStockSummary();
       fetchReceipts();
       if (selectedCompanyId) fetchLedger(selectedCompanyId);
@@ -419,6 +575,9 @@ export default function StockManager({ session }: StockManagerProps) {
     (r.challanNumber && r.challanNumber.toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
+  const receiptsPagination = usePagination(filteredReceipts, 10);
+  const ledgerPagination = usePagination(ledgerEntries, 10);
+
   return (
     <div className="space-y-6">
       {/* Toast Notification */}
@@ -479,16 +638,7 @@ export default function StockManager({ session }: StockManagerProps) {
           <button
             onClick={() => {
               setEditingReceiptId(null);
-              setInwardForm({
-                companyId: '',
-                materialName: '',
-                partNumber: '',
-                quantity: '',
-                uom: '',
-                challanNumber: '',
-                vehicleNumber: '',
-                remarks: '',
-              });
+              setInwardItems([createDefaultDCItem()]);
               setFormError(null);
               setInwardModalOpen(true);
             }}
@@ -562,11 +712,13 @@ export default function StockManager({ session }: StockManagerProps) {
                 <thead>
                   <tr className="border-b border-slate-100 bg-slate-50/60 text-slate-400 font-medium">
                     <th className="py-3.5 px-6 font-medium whitespace-nowrap text-left">RECEIPT DATE</th>
-                    <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">CUSTOMER COMPANY</th>
-                    <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">MATERIAL NAME</th>
-                    <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">QUANTITY</th>
                     <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">CUSTOMER DC</th>
-                    <th className="py-3.5 px-6 font-medium whitespace-nowrap text-left">VEHICLE NUMBER</th>
+                    <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">COMPANY</th>
+                    <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">MATERIAL</th>
+                    <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">QUANTITY</th>
+                    <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">PRICE (₹)</th>
+                    <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">GST (₹)</th>
+                    <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">TOTAL (₹)</th>
                     {session.role === 'ADMIN' && (
                       <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">ACTIONS</th>
                     )}
@@ -575,18 +727,18 @@ export default function StockManager({ session }: StockManagerProps) {
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-slate-400 whitespace-nowrap">
+                      <td colSpan={9} className="py-12 text-center text-slate-400 whitespace-nowrap">
                         Loading inward receipts...
                       </td>
                     </tr>
                   ) : filteredReceipts.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-12 text-center text-slate-400 whitespace-nowrap">
+                      <td colSpan={9} className="py-12 text-center text-slate-400 whitespace-nowrap">
                         No customer inward receipts found. Click "+ Record Inward Stock" above.
                       </td>
                     </tr>
                   ) : (
-                    filteredReceipts.map((rec) => (
+                    receiptsPagination.paginatedItems.map((rec) => (
                       <tr key={rec.id} className="hover:bg-slate-50/60 transition-colors">
                         <td className="py-4 px-6 text-slate-500 font-normal whitespace-nowrap">
                           {new Date(rec.receiptDate).toLocaleDateString('en-IN', {
@@ -594,22 +746,6 @@ export default function StockManager({ session }: StockManagerProps) {
                             month: 'short',
                             year: 'numeric',
                           })}
-                        </td>
-                        <td className="py-4 px-4 font-semibold text-slate-900 whitespace-nowrap">
-                          {rec.company?.name}
-                        </td>
-                        <td className="py-4 px-4 font-medium text-slate-800 whitespace-nowrap">
-                          {rec.materialName}
-                          {rec.partNumber && (
-                            <span className="text-[11px] text-slate-400 font-mono ml-2">
-                              (Part: {rec.partNumber})
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-4 px-4 whitespace-nowrap">
-                          <span className="font-semibold text-slate-900 text-xs">
-                            {Number(rec.quantity).toLocaleString('en-IN')} {rec.uom}
-                          </span>
                         </td>
                         <td className="py-4 px-4 font-mono text-[11px] text-slate-700 whitespace-nowrap">
                           {rec.challanNumber ? (
@@ -620,15 +756,39 @@ export default function StockManager({ session }: StockManagerProps) {
                             <span className="text-slate-400 italic">None</span>
                           )}
                         </td>
-                        <td className="py-4 px-6 text-slate-500 whitespace-nowrap">
-                          {rec.vehicleNumber ? (
-                            <div className="flex items-center gap-1">
-                              <Truck className="w-3.5 h-3.5 text-slate-400" />
-                              <span>{rec.vehicleNumber}</span>
+                        <td className="py-4 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                          {rec.company?.name}
+                        </td>
+                        <td className="py-4 px-4 font-medium text-slate-800 whitespace-nowrap">
+                          <div>{rec.materialName}</div>
+                          {(rec.productNumber || rec.partNumber || rec.hsnSacCode) && (
+                            <div className="text-[10px] text-slate-500 font-mono">
+                              {[
+                                rec.productNumber ? `Prod: ${rec.productNumber}` : '',
+                                rec.partNumber ? `Part: ${rec.partNumber}` : '',
+                                rec.hsnSacCode ? `HSN: ${rec.hsnSacCode}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' • ')}
                             </div>
-                          ) : (
-                            <span className="text-slate-400 italic">-</span>
                           )}
+                        </td>
+                        <td className="py-4 px-4 whitespace-nowrap">
+                          <span className="font-semibold text-slate-900 text-xs">
+                            {Number(rec.quantity).toLocaleString('en-IN')} {rec.uom}
+                          </span>
+                        </td>
+                        <td className="py-4 px-4 text-slate-700 whitespace-nowrap">
+                          ₹{Number(rec.rate || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </td>
+                        <td className="py-4 px-4 text-slate-700 whitespace-nowrap">
+                          ₹{Number(rec.gstAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                          {rec.gstRate !== undefined && (
+                            <span className="text-[10px] text-slate-400 ml-1">({Number(rec.gstRate)}%)</span>
+                          )}
+                        </td>
+                        <td className="py-4 px-4 font-semibold text-slate-950 whitespace-nowrap">
+                          ₹{Number(rec.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                         </td>
                         {session.role === 'ADMIN' && (
                           <td className="py-4 px-4 text-left whitespace-nowrap">
@@ -656,6 +816,13 @@ export default function StockManager({ session }: StockManagerProps) {
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              page={receiptsPagination.page}
+              pageSize={receiptsPagination.pageSize}
+              totalItems={receiptsPagination.totalItems}
+              onPageChange={receiptsPagination.setPage}
+              onPageSizeChange={receiptsPagination.setPageSize}
+            />
           </div>
         </div>
       )}
@@ -720,7 +887,7 @@ export default function StockManager({ session }: StockManagerProps) {
                       </td>
                     </tr>
                   ) : (
-                    ledgerEntries.map((row) => {
+                    ledgerPagination.paginatedItems.map((row) => {
                       const rowUnit = getLedgerRowUnit(row, selectedCompanyId);
                       return (
                         <tr key={row.id} className="hover:bg-slate-50/60 transition-colors">
@@ -735,14 +902,24 @@ export default function StockManager({ session }: StockManagerProps) {
                             <span
                               className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium border ${row.movementType === 'INWARD_RECEIPT'
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : row.movementType === 'ISSUED_MACHINING'
-                                    ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                  : row.movementType === 'RETURNED_RAW'
+                                    ? 'bg-rose-50 text-rose-800 border-rose-200'
                                     : row.movementType === 'SCRAP_WASTAGE'
                                       ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                                      : row.movementType === 'ISSUED_MACHINING'
+                                        ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                        : 'bg-slate-100 text-slate-700 border-slate-200'
                                 }`}
                             >
-                              {row.movementType.replace('_', ' ')}
+                              {row.movementType === 'RETURNED_RAW'
+                                ? 'Material Rejection'
+                                : row.movementType === 'SCRAP_WASTAGE'
+                                  ? 'Machine Rejection'
+                                  : row.movementType === 'ISSUED_MACHINING'
+                                    ? 'Without process'
+                                    : row.movementType === 'INWARD_RECEIPT'
+                                      ? 'Inward Receipt'
+                                      : row.movementType.replace('_', ' ')}
                             </span>
                           </td>
                           <td className="py-3.5 px-4 font-medium text-emerald-600 whitespace-nowrap">
@@ -765,10 +942,13 @@ export default function StockManager({ session }: StockManagerProps) {
               </table>
             </div>
 
-            <div className="p-4 border-t border-slate-100 bg-slate-50/40 flex items-center justify-between text-xs text-slate-500">
-              <span>Showing {ledgerEntries.length} ledger transactions</span>
-              <span className="font-medium text-slate-700">Audit-Ready Historical Trail</span>
-            </div>
+            <TablePagination
+              page={ledgerPagination.page}
+              pageSize={ledgerPagination.pageSize}
+              totalItems={ledgerPagination.totalItems}
+              onPageChange={ledgerPagination.setPage}
+              onPageSizeChange={ledgerPagination.setPageSize}
+            />
           </div>
         </div>
       )}
@@ -808,92 +988,179 @@ export default function StockManager({ session }: StockManagerProps) {
         )}
 
         <form id="inward-form" onSubmit={handleInwardSubmit} className="space-y-4">
-          {/* Company Selection */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700">Customer Company *</label>
-            <CustomSelect
-              value={inwardForm.companyId}
-              onChange={(val) => setInwardForm({ ...inwardForm, companyId: val })}
-              options={companies.map((c) => ({
-                value: c.id,
-                label: c.name,
-              }))}
-              placeholder="-- Select Customer Company --"
-            />
-          </div>
+          {inwardItems.map((item, idx) => {
+            const qtyNum = parseFloat(item.quantity) || 0;
+            const subtotal = Math.round(qtyNum * item.rate * 100) / 100;
+            const gstAmt = Math.round(subtotal * (item.gstRate / 100) * 100) / 100;
+            const totalAmt = Math.round((subtotal + gstAmt) * 100) / 100;
 
-          {/* Raw Material Name */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700">Material Name *</label>
-            <input
-              type="text"
-              required
-              value={inwardForm.materialName}
-              onChange={(e) => setInwardForm({ ...inwardForm, materialName: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 outline-none focus:border-slate-300 font-normal"
-            />
-          </div>
+            return (
+              <div key={item.id} className="p-4 rounded-2xl border border-slate-200 bg-white space-y-3.5">
+                {inwardItems.length > 1 && (
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                    <span className="text-xs font-semibold text-slate-800">DC Entry #{idx + 1}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeInwardDCRow(idx)}
+                      className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Quantity */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">Received Quantity *</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                value={inwardForm.quantity}
-                onChange={(e) => setInwardForm({ ...inwardForm, quantity: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-normal outline-none focus:border-slate-300"
-              />
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Customer DC Number */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">Customer DC Number *</label>
+                    <input
+                      type="text"
+                      required
+                      value={item.challanNumber}
+                      onChange={(e) => updateInwardField(idx, 'challanNumber', e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-mono outline-none focus:border-slate-300"
+                    />
+                  </div>
 
-            {/* UOM */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">Unit of Measurement *</label>
-              <CustomUnitSelect
-                value={inwardForm.uom}
-                onChange={(val) => setInwardForm({ ...inwardForm, uom: val })}
-                placeholder="-- Select Unit --"
-              />
-            </div>
-          </div>
+                  {/* Material Dropdown */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">Material *</label>
+                    <CustomSelect
+                      value={item.materialId}
+                      onChange={(val) => handleInwardMaterialChange(idx, val)}
+                      options={materials.map((m) => ({
+                        value: m.id,
+                        label: m.productName,
+                        sublabel: [m.productNumber, m.partNumber, m.company?.name].filter(Boolean).join(' • ') || undefined,
+                      }))}
+                      placeholder="-- Choose Material --"
+                    />
+                  </div>
+                </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Customer DC Number */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">Customer DC Number</label>
-              <input
-                type="text"
-                value={inwardForm.challanNumber}
-                onChange={(e) => setInwardForm({ ...inwardForm, challanNumber: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-mono outline-none focus:border-slate-300"
-              />
-            </div>
+                {/* Auto-Displayed Material Details */}
+                {(item.materialId || item.materialName) && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-[11px]">
+                    <div>
+                      <span className="text-slate-400 block">Product Number</span>
+                      <span className="font-mono font-semibold text-slate-800">{item.productNumber || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Drawing Number</span>
+                      <span className="font-mono font-semibold text-slate-800">{item.drawingNumber || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Part Number</span>
+                      <span className="font-mono font-semibold text-slate-800">{item.partNumber || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">HSN / SAC</span>
+                      <span className="font-mono font-semibold text-slate-800">{item.hsnSacCode || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block">Price / {item.uom || 'unit'}</span>
+                      <span className="font-semibold text-slate-900">₹{item.rate.toFixed(2)}</span>
+                    </div>
+                  </div>
+                )}
 
-            {/* Vehicle Number */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">Vehicle Number</label>
-              <input
-                type="text"
-                value={inwardForm.vehicleNumber}
-                onChange={(e) => setInwardForm({ ...inwardForm, vehicleNumber: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 outline-none focus:border-slate-300"
-              />
-            </div>
-          </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* Company Selection (auto-filled from material if linked) */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">Customer Company *</label>
+                    <CustomSelect
+                      value={item.companyId}
+                      onChange={(val) => updateInwardField(idx, 'companyId', val)}
+                      options={companies.map((c) => ({
+                        value: c.id,
+                        label: c.name,
+                      }))}
+                      placeholder="-- Select Customer Company --"
+                    />
+                  </div>
 
-          {/* Remarks */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700">Remarks</label>
-            <input
-              type="text"
-              value={inwardForm.remarks}
-              onChange={(e) => setInwardForm({ ...inwardForm, remarks: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 outline-none focus:border-slate-300"
-            />
-          </div>
+                  {/* Quantity */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">Quantity ({item.uom || 'nos'}) *</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      value={item.quantity}
+                      onChange={(e) => updateInwardField(idx, 'quantity', e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-semibold outline-none focus:border-slate-300"
+                    />
+                  </div>
+
+                  {/* GST % */}
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">GST Rate (%) *</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="100"
+                      required
+                      value={item.gstRate}
+                      onChange={(e) => updateInwardField(idx, 'gstRate', parseFloat(e.target.value) || 0)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-semibold outline-none focus:border-slate-300"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">Vehicle Number</label>
+                    <input
+                      type="text"
+                      value={item.vehicleNumber}
+                      onChange={(e) => updateInwardField(idx, 'vehicleNumber', e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 outline-none focus:border-slate-300"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold text-slate-700">Remarks</label>
+                    <input
+                      type="text"
+                      value={item.remarks}
+                      onChange={(e) => updateInwardField(idx, 'remarks', e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 outline-none focus:border-slate-300"
+                    />
+                  </div>
+                </div>
+
+                {/* Live GST & Total Calculation */}
+                {qtyNum > 0 && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Subtotal:</span>
+                      <span className="font-medium text-slate-900">₹{subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">GST ({item.gstRate}%):</span>
+                      <span className="font-medium text-slate-900">₹{gstAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                    </div>
+                    <div className="flex justify-between border-t border-slate-200 pt-1">
+                      <span className="font-semibold text-slate-800">Total Amount:</span>
+                      <span className="font-bold text-slate-950">₹{totalAmt.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {!editingReceiptId && (
+            <button
+              type="button"
+              onClick={addInwardDCRow}
+              className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl border-2 border-dashed border-slate-200 hover:border-slate-400 bg-slate-50/60 hover:bg-slate-50 text-xs font-semibold text-slate-700 hover:text-slate-900 transition-all"
+            >
+              <Plus className="w-4 h-4 text-slate-500" />
+              <span>Add Another DC</span>
+            </button>
+          )}
         </form>
       </SlideOverDrawer>
 
@@ -953,9 +1220,9 @@ export default function StockManager({ session }: StockManagerProps) {
               value={adjustForm.movementType}
               onChange={(val) => setAdjustForm({ ...adjustForm, movementType: val })}
               options={[
-                { value: 'ISSUED_MACHINING', label: 'Issue to Machine Shop' },
-                { value: 'SCRAP_WASTAGE', label: 'Machining Scrap' },
-                { value: 'RETURNED_RAW', label: 'Return Raw Stock to Customer' },
+                { value: 'RETURNED_RAW', label: 'Material Rejection' },
+                { value: 'SCRAP_WASTAGE', label: 'Machine Rejection' },
+                { value: 'ISSUED_MACHINING', label: 'Without process' },
               ]}
               placeholder="-- Select Movement Operation --"
               searchable={false}

@@ -209,7 +209,8 @@ export async function recordOvertime(req: AuthRequest, res: Response): Promise<v
       return;
     }
 
-    const applicableRate = ratePerHour || Number(worker.overtimeRate) || 100.0;
+    const hourlyFallback = Number(worker.monthlySalary) > 0 ? Number(worker.monthlySalary) / 26 / 8 : 100.0;
+    const applicableRate = ratePerHour || (Number(worker.overtimeRate) > 0 ? Number(worker.overtimeRate) : hourlyFallback);
     const calculatedAmt = Math.round(hours * applicableRate * 100) / 100;
 
     const entry = await prisma.overtimeEntry.create({
@@ -466,6 +467,85 @@ export async function updateExtraShift(req: AuthRequest, res: Response): Promise
 }
 
 // ────────────────────────────────────────────────────────────
+// 3B. WORKER ADVANCES CONTROLLERS
+// ────────────────────────────────────────────────────────────
+
+const advanceSchema = z.object({
+  workerId: z.string().min(1, 'Worker is required'),
+  advanceDate: z.string().min(1, 'Date is required'),
+  amount: z.number().positive('Amount must be greater than 0'),
+  remarks: z.string().optional().nullable(),
+});
+
+// GET /api/salary/advances?monthYear=10-2026
+export async function getAdvances(req: AuthRequest, res: Response): Promise<void> {
+  try {
+    const monthYear = (req.query.monthYear as string) || getCurrentMonthYear();
+    const advances = await prisma.workerAdvance.findMany({
+      where: { monthYear },
+      include: {
+        worker: {
+          select: {
+            id: true,
+            employeeId: true,
+            staffType: true,
+            user: { select: { fullName: true } },
+          },
+        },
+      },
+      orderBy: [{ advanceDate: 'asc' }, { createdAt: 'asc' }],
+    });
+    res.status(200).json({ advances, monthYear });
+  } catch (error: any) {
+    console.error('getAdvances error:', error);
+    res.status(500).json({ error: 'Failed to fetch worker advances' });
+  }
+}
+
+// POST /api/salary/advances
+export async function recordAdvance(req: AuthRequest, res: Response): Promise<void> {
+  try {
+    const validation = advanceSchema.safeParse(req.body);
+    if (!validation.success) {
+      res.status(400).json({ error: validation.error.errors[0].message });
+      return;
+    }
+    const { workerId, advanceDate, amount, remarks } = validation.data;
+    const dt = new Date(advanceDate);
+    const monthYear = `${(dt.getMonth() + 1).toString().padStart(2, '0')}-${dt.getFullYear()}`;
+
+    const advance = await prisma.workerAdvance.create({
+      data: {
+        workerId,
+        advanceDate: dt,
+        monthYear,
+        amount,
+        remarks: remarks || null,
+      },
+      include: {
+        worker: { select: { id: true, employeeId: true, user: { select: { fullName: true } } } },
+      },
+    });
+    res.status(201).json({ message: `Advance of ₹${amount} recorded`, advance });
+  } catch (error: any) {
+    console.error('recordAdvance error:', error);
+    res.status(500).json({ error: 'Failed to record worker advance' });
+  }
+}
+
+// DELETE /api/salary/advances/:id
+export async function deleteAdvance(req: AuthRequest, res: Response): Promise<void> {
+  try {
+    const { id } = req.params;
+    await prisma.workerAdvance.delete({ where: { id } });
+    res.status(200).json({ message: 'Advance entry deleted' });
+  } catch (error: any) {
+    console.error('deleteAdvance error:', error);
+    res.status(500).json({ error: 'Failed to delete advance entry' });
+  }
+}
+
+// ────────────────────────────────────────────────────────────
 // 4. 26-DAY SALARY CALCULATION & PAYSLIP ENGINE
 // ────────────────────────────────────────────────────────────
 
@@ -490,28 +570,28 @@ export async function syncSalaryRecordsForMonth(monthYear: string): Promise<any[
   for (const worker of workers) {
     const baseSalary = Number(worker.monthlySalary);
     const standardDays = 26;
-    const dailyRate = Math.round((baseSalary / standardDays) * 100) / 100;
 
-    // 1. Attendance
+    // 1. Attendance & Leave Deduction (exact 26-day pro-rata)
     const attendance = await prisma.attendance.findFirst({
       where: { workerId: worker.id, monthYear },
     });
-    const absentDays = attendance ? Number(attendance.absentDays) || 0 : 0;
-    const absenceDeduct = Math.round(absentDays * dailyRate * 100) / 100;
-    const salaryAfterAbsence = Math.max(0, baseSalary - absenceDeduct);
+    const leaveDays = attendance ? Number(attendance.absentDays) || 0 : 0;
+    const absenceDeduct = Math.round((leaveDays * (baseSalary / standardDays)) * 100) / 100;
+    const salaryAfterAbsence = Math.round(Math.max(0, baseSalary - absenceDeduct) * 100) / 100;
 
-    // 2. Approved Overtime in this month
+    // 2. Approved Overtime in this month (hours + amount)
     const otAgg = await prisma.overtimeEntry.aggregate({
-      _sum: { calculatedAmt: true },
+      _sum: { calculatedAmt: true, hours: true },
       where: {
         workerId: worker.id,
         status: ApprovalStatus.APPROVED,
         otDate: { gte: startDate, lte: endDate },
       },
     });
-    const approvedOtAmt = Number(otAgg._sum.calculatedAmt || 0);
+    const totalOtHours = Math.round(Number(otAgg._sum.hours || 0) * 100) / 100;
+    const approvedOtAmt = Math.round(Number(otAgg._sum.calculatedAmt || 0) * 100) / 100;
 
-    // 3. Approved Extra Shifts in this month
+    // 3. Approved Extra Shifts / Extra Work in this month
     const shiftAgg = await prisma.extraShiftEntry.aggregate({
       _sum: { calculatedAmt: true },
       where: {
@@ -520,14 +600,58 @@ export async function syncSalaryRecordsForMonth(monthYear: string): Promise<any[
         shiftDate: { gte: startDate, lte: endDate },
       },
     });
-    const approvedShiftAmt = Number(shiftAgg._sum.calculatedAmt || 0);
+    const approvedShiftAmt = Math.round(Number(shiftAgg._sum.calculatedAmt || 0) * 100) / 100;
 
-    // 4. Net Salary
-    const netSalary = Math.round((salaryAfterAbsence + approvedOtAmt + approvedShiftAmt) * 100) / 100;
+    // 4. Food Allowance (Only if worker.hasFoodAllowance is true: ₹80 Normal, ₹120 Double Shift)
+    let foodAllowance = 0;
+    if (worker.hasFoodAllowance) {
+      const dailyRecords = await prisma.dailyAttendance.findMany({
+        where: {
+          workerId: worker.id,
+          approvalStatus: ApprovalStatus.APPROVED,
+          date: { gte: startDate, lte: endDate },
+        },
+      });
+
+      if (dailyRecords.length > 0) {
+        for (const d of dailyRecords) {
+          if (d.status !== 'ON_LEAVE') {
+            foodAllowance += d.shiftType === 'DOUBLE' ? 120 : 80;
+          }
+        }
+      } else if (attendance && Number(attendance.presentDays) > 0) {
+        foodAllowance = Math.round(Number(attendance.presentDays) * 80);
+      }
+    }
+
+    // 5. Total Salary (Gross before deductions)
+    const totalSalary = Math.round((salaryAfterAbsence + approvedOtAmt + approvedShiftAmt + foodAllowance) * 100) / 100;
+
+    // 6. Advances & Food Expenses deductions
+    const advAgg = await prisma.workerAdvance.aggregate({
+      _sum: { amount: true },
+      where: { workerId: worker.id, monthYear },
+    });
+    const advanceDeduct = Math.round(Number(advAgg._sum.amount || 0) * 100) / 100;
 
     const existingSal = await prisma.salaryRecord.findFirst({
       where: { workerId: worker.id, monthYear },
     });
+    const foodExpenses = existingSal ? Number(existingSal.foodExpenses || 0) : 0;
+
+    // 7. Net Salary & Round Off (rounded up to nearest ₹10 as per client sheet)
+    const netSalary = Math.round(Math.max(0, totalSalary - advanceDeduct - foodExpenses) * 100) / 100;
+    const roundOffSalary = Math.ceil(netSalary / 10) * 10;
+
+    const workerSelect = {
+      id: true,
+      employeeId: true,
+      phoneNumber: true,
+      monthlySalary: true,
+      hasFoodAllowance: true,
+      staffType: true,
+      user: { select: { fullName: true, username: true } },
+    };
 
     let salRecord;
     if (existingSal) {
@@ -535,22 +659,19 @@ export async function syncSalaryRecordsForMonth(monthYear: string): Promise<any[
         where: { id: existingSal.id },
         data: {
           baseSalary,
+          leaveDays,
           absenceDeduct,
+          totalOtHours,
           approvedOtAmt,
           approvedShiftAmt,
+          foodAllowance,
+          totalSalary,
+          advanceDeduct,
+          foodExpenses,
           netSalary,
+          roundOffSalary,
         },
-        include: {
-          worker: {
-            select: {
-              id: true,
-              employeeId: true,
-              phoneNumber: true,
-              monthlySalary: true,
-              user: { select: { fullName: true, username: true } },
-            },
-          },
-        },
+        include: { worker: { select: workerSelect } },
       });
     } else {
       salRecord = await prisma.salaryRecord.create({
@@ -558,23 +679,20 @@ export async function syncSalaryRecordsForMonth(monthYear: string): Promise<any[
           workerId: worker.id,
           monthYear,
           baseSalary,
+          leaveDays,
           absenceDeduct,
+          totalOtHours,
           approvedOtAmt,
           approvedShiftAmt,
+          foodAllowance,
+          totalSalary,
+          advanceDeduct,
+          foodExpenses,
           netSalary,
+          roundOffSalary,
           isPaid: false,
         },
-        include: {
-          worker: {
-            select: {
-              id: true,
-              employeeId: true,
-              phoneNumber: true,
-              monthlySalary: true,
-              user: { select: { fullName: true, username: true } },
-            },
-          },
-        },
+        include: { worker: { select: workerSelect } },
       });
     }
     records.push(salRecord);
@@ -705,7 +823,12 @@ export async function updateSalaryRecord(req: AuthRequest, res: Response): Promi
     const newAbsence = absenceDeduct !== undefined ? Number(absenceDeduct) : Number(existing.absenceDeduct);
     const newOt = approvedOtAmt !== undefined ? Number(approvedOtAmt) : Number(existing.approvedOtAmt);
     const newShift = approvedShiftAmt !== undefined ? Number(approvedShiftAmt) : Number(existing.approvedShiftAmt);
-    const netSalary = Math.max(0, newBase - newAbsence) + newOt + newShift;
+    const newFood = req.body.foodAllowance !== undefined ? Number(req.body.foodAllowance) : Number(existing.foodAllowance || 0);
+    const newAdvance = req.body.advanceDeduct !== undefined ? Number(req.body.advanceDeduct) : Number(existing.advanceDeduct || 0);
+    const newFoodExp = req.body.foodExpenses !== undefined ? Number(req.body.foodExpenses) : Number(existing.foodExpenses || 0);
+    const totalSalary = Math.round((Math.max(0, newBase - newAbsence) + newOt + newShift + newFood) * 100) / 100;
+    const netSalary = Math.round(Math.max(0, totalSalary - newAdvance - newFoodExp) * 100) / 100;
+    const roundOffSalary = Math.ceil(netSalary / 10) * 10;
 
     const updated = await prisma.salaryRecord.update({
       where: { id },
@@ -714,7 +837,12 @@ export async function updateSalaryRecord(req: AuthRequest, res: Response): Promi
         absenceDeduct: newAbsence,
         approvedOtAmt: newOt,
         approvedShiftAmt: newShift,
+        foodAllowance: newFood,
+        totalSalary,
+        advanceDeduct: newAdvance,
+        foodExpenses: newFoodExp,
         netSalary,
+        roundOffSalary,
         isPaid: isPaid !== undefined ? isPaid : existing.isPaid,
       },
       include: {
@@ -724,6 +852,8 @@ export async function updateSalaryRecord(req: AuthRequest, res: Response): Promi
             employeeId: true,
             phoneNumber: true,
             monthlySalary: true,
+            hasFoodAllowance: true,
+            staffType: true,
             user: { select: { fullName: true, username: true } },
           },
         },

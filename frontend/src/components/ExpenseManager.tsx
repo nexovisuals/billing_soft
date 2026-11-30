@@ -19,6 +19,7 @@ import SlideOverDrawer from './common/SlideOverDrawer';
 import CustomSelect from './common/CustomSelect';
 import CustomUnitSelect, { saveCustomUnit } from './common/CustomUnitSelect';
 import CustomDatePicker from './common/CustomDatePicker';
+import TablePagination, { usePagination } from './common/TablePagination';
 
 interface PurchaseItem {
   id: string;
@@ -30,6 +31,8 @@ interface PurchaseItem {
   uom: string;
   unitPrice: string | number;
   totalAmount: string | number;
+  paidAmount?: string | number;
+  balanceAmount?: string | number;
   supplierBillNo?: string | null;
   paymentStatus: string;
   remarks?: string | null;
@@ -161,6 +164,7 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
     quantity: number | '';
     uom: string;
     unitPrice: number | '';
+    paidAmount: number | '';
     supplierBillNo: string;
     paymentStatus: string;
     purchaseDate: string;
@@ -189,6 +193,7 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
     quantity: '',
     uom: '',
     unitPrice: '',
+    paidAmount: '',
     supplierBillNo: seed?.supplierBillNo || '',
     paymentStatus: seed?.paymentStatus || 'PAID',
     purchaseDate: seed?.purchaseDate || new Date().toISOString().split('T')[0],
@@ -246,8 +251,11 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
     });
   };
 
-  // Delete ID
+  // Delete ID & Pay Balance Modal
   const [deleteId, setDeleteId] = useState<{ id: string; type: 'purchase' | 'operating' } | null>(null);
+  const [purchaseTotals, setPurchaseTotals] = useState({ totalPaid: 0, totalBalance: 0 });
+  const [payPurchaseTarget, setPayPurchaseTarget] = useState<PurchaseItem | null>(null);
+  const [payPurchaseAmount, setPayPurchaseAmount] = useState<number | ''>('');
 
   const fetchData = async () => {
     try {
@@ -267,6 +275,10 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
       if (purRes.ok) {
         const purData = await purRes.json();
         setPurchases(purData.purchases || []);
+        setPurchaseTotals({
+          totalPaid: Number(purData.totalPaid || 0),
+          totalBalance: Number(purData.totalBalance || 0),
+        });
       }
       if (expRes.ok) {
         const expData = await expRes.json();
@@ -323,6 +335,7 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
         quantity: Number(p.quantity),
         uom: p.uom || '',
         unitPrice: Number(p.unitPrice),
+        paidAmount: p.paidAmount !== undefined ? Number(p.paidAmount) : (p.paymentStatus === 'PENDING' ? 0 : Number(p.totalAmount)),
         supplierBillNo: p.supplierBillNo || '',
         paymentStatus: p.paymentStatus || 'PAID',
         purchaseDate: p.purchaseDate ? p.purchaseDate.split('T')[0] : new Date().toISOString().split('T')[0],
@@ -401,6 +414,7 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
             uom: item.uom,
             unitPrice: Number(item.unitPrice),
             totalAmount: computedTotal,
+            paidAmount: Number(item.paidAmount) || 0,
             supplierBillNo: item.supplierBillNo || undefined,
             paymentStatus: item.paymentStatus,
             purchaseDate: item.purchaseDate,
@@ -435,6 +449,7 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
               uom: item.uom,
               unitPrice: Number(item.unitPrice),
               totalAmount: computedTotal,
+              paidAmount: Number(item.paidAmount) || 0,
               supplierBillNo: item.supplierBillNo || undefined,
               paymentStatus: item.paymentStatus,
               purchaseDate: item.purchaseDate,
@@ -565,6 +580,43 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
   };
 
   // Delete item
+  const handlePayPurchaseBalance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payPurchaseTarget) return;
+    const payAmt = Number(payPurchaseAmount) || 0;
+    if (payAmt <= 0) return;
+
+    try {
+      setLoading(true);
+      const res = await fetch(`${API_BASE_URL}/api/expenses/purchases/${payPurchaseTarget.id}/pay`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify({ payAmount: payAmt }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to record payment');
+
+      setNotification({
+        type: 'success',
+        message: data.message || 'Purchase balance payment recorded',
+      });
+      setPayPurchaseTarget(null);
+      setPayPurchaseAmount('');
+      fetchData();
+    } catch (err: any) {
+      setNotification({
+        type: 'error',
+        message: err.message || 'Failed to record purchase payment',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleDeleteConfirm = async () => {
     if (!deleteId) return;
     try {
@@ -625,6 +677,9 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
     return matchesSearch && matchesCategory;
   });
 
+  const purchasesPagination = usePagination(filteredPurchases, 10);
+  const expensesPagination = usePagination(filteredExpenses, 10);
+
   const totalPurchaseValue = useMemo(() => {
     return purchaseItems.reduce((acc, it) => {
       if (it.quantity && it.unitPrice) {
@@ -676,7 +731,7 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
       </AnimatePresence>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
         <div className="p-3.5 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-card">
           <div className="flex items-center justify-between">
             <span className="text-[10px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">
@@ -691,6 +746,25 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
               ₹{summary.totalPurchases.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
             </span>
             <span className="text-[10px] sm:text-xs text-slate-500 ml-1.5 sm:ml-2">tools, oil, spares</span>
+          </div>
+        </div>
+
+        <div className="p-3.5 sm:p-5 rounded-2xl bg-white border border-slate-200/80 shadow-card">
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] sm:text-xs font-semibold text-slate-500 uppercase tracking-wider truncate">
+              Purchase Credit
+            </span>
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-800 shrink-0">
+              <AlertCircle className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="mt-2 sm:mt-3">
+            <span className={`text-lg sm:text-2xl font-bold tracking-tight ${purchaseTotals.totalBalance > 0 ? 'text-rose-700' : 'text-slate-900'}`}>
+              ₹{purchaseTotals.totalBalance.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+            </span>
+            <span className="text-[10px] sm:text-xs text-slate-500 ml-1.5 sm:ml-2">
+              paid: ₹{purchaseTotals.totalPaid.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+            </span>
           </div>
         </div>
 
@@ -767,28 +841,36 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
                   <th className="py-3.5 px-4 whitespace-nowrap text-left">Item Name</th>
                   <th className="py-3.5 px-4 whitespace-nowrap text-left">Category</th>
                   <th className="py-3.5 px-4 whitespace-nowrap text-left">Supplier</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap text-left">Invoice No</th>
                   <th className="py-3.5 px-4 text-left whitespace-nowrap">Quantity</th>
                   <th className="py-3.5 px-4 text-left whitespace-nowrap">Unit Price</th>
-                  <th className="py-3.5 px-4 text-left whitespace-nowrap">Total Amount (₹)</th>
+                  <th className="py-3.5 px-4 text-left whitespace-nowrap">Total (₹)</th>
+                  <th className="py-3.5 px-4 text-left whitespace-nowrap">Paid (₹)</th>
+                  <th className="py-3.5 px-4 text-left whitespace-nowrap">Credit (₹)</th>
                   <th className="py-3.5 px-4 text-left whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-400 whitespace-nowrap">
+                    <td colSpan={11} className="py-12 text-center text-slate-400 whitespace-nowrap">
                       Loading purchases...
                     </td>
                   </tr>
                 ) : filteredPurchases.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-400 whitespace-nowrap">
+                    <td colSpan={11} className="py-12 text-center text-slate-400 whitespace-nowrap">
                       <Wrench className="w-8 h-8 mx-auto mb-2 text-slate-300" />
-                      No purchases found. Click "+ Add Purchase" to record new items.
+                      No purchases found. Click "Add Purchase" to record new items.
                     </td>
                   </tr>
                 ) : (
-                  filteredPurchases.map(p => (
+                  purchasesPagination.paginatedItems.map(p => {
+                    const tot = parseFloat(p.totalAmount.toString());
+                    const hasExplicitBal = Number(p.balanceAmount || 0) > 0 || Number(p.paidAmount || 0) > 0;
+                    const paidVal = hasExplicitBal ? Number(p.paidAmount || 0) : (p.paymentStatus === 'PENDING' ? 0 : tot);
+                    const balVal = hasExplicitBal ? Number(p.balanceAmount || 0) : (p.paymentStatus === 'PENDING' ? tot : 0);
+                    return (
                     <tr key={p.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="py-3 px-4 text-slate-600 font-medium whitespace-nowrap">
                         {new Date(p.purchaseDate).toLocaleDateString('en-IN', {
@@ -808,11 +890,9 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="font-medium text-slate-900">{p.supplierName || 'Local Supplier'}</div>
-                        {p.supplierBillNo && (
-                          <div className="text-[10px] text-slate-500 font-mono">
-                            Bill #{p.supplierBillNo}
-                          </div>
-                        )}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                        {p.supplierBillNo || '—'}
                       </td>
                       <td className="py-3 px-4 text-left font-medium text-slate-800 whitespace-nowrap">
                         {parseFloat(p.quantity.toString())} {p.uom}
@@ -821,36 +901,66 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
                         ₹{parseFloat(p.unitPrice.toString()).toFixed(2)}
                       </td>
                       <td className="py-3 px-4 text-left font-semibold text-slate-950 text-xs whitespace-nowrap">
-                        ₹{parseFloat(p.totalAmount.toString()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        ₹{tot.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="py-3 px-4 text-left font-medium text-emerald-700 text-xs whitespace-nowrap">
+                        ₹{paidVal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>
                       <td className="py-3 px-4 text-left whitespace-nowrap">
-                        {session.role === 'ADMIN' ? (
-                          <div className="flex items-center gap-1">
+                        <span className={`font-semibold text-xs ${balVal > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                          ₹{balVal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-left whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          {(session.role === 'ADMIN' || session.role === 'STAFF') && balVal > 0 && (
                             <button
-                              onClick={() => openEditPurchase(p)}
-                              className="p-1 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap"
-                              title="Edit Purchase"
+                              onClick={() => {
+                                setPayPurchaseTarget(p);
+                                setPayPurchaseAmount(balVal);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-900 text-[11px] font-semibold hover:bg-slate-50 hover:border-slate-400 transition-colors whitespace-nowrap"
+                              title="Pay remaining balance"
                             >
-                              <Edit2 className="w-3.5 h-3.5" />
+                              Pay
                             </button>
-                            <button
-                              onClick={() => setDeleteId({ id: p.id, type: 'purchase' })}
-                              className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors whitespace-nowrap"
-                              title="Delete Purchase"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400 text-xs italic">View Only</span>
-                        )}
+                          )}
+                          {session.role === 'ADMIN' ? (
+                            <>
+                              <button
+                                onClick={() => openEditPurchase(p)}
+                                className="p-1 rounded-lg text-slate-400 hover:text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap"
+                                title="Edit Purchase"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={() => setDeleteId({ id: p.id, type: 'purchase' })}
+                                className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors whitespace-nowrap"
+                                title="Delete Purchase"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            balVal <= 0 && <span className="text-slate-400 text-xs italic">View Only</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
-                  ))
+                  );
+                  })
                 )}
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={purchasesPagination.page}
+            pageSize={purchasesPagination.pageSize}
+            totalItems={purchasesPagination.totalItems}
+            onPageChange={purchasesPagination.setPage}
+            onPageSizeChange={purchasesPagination.setPageSize}
+          />
         </div>
       ) : (
         /* Content View 2: Operating Expenses Table */
@@ -883,7 +993,7 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
                     </td>
                   </tr>
                 ) : (
-                  filteredExpenses.map(e => (
+                  expensesPagination.paginatedItems.map(e => (
                     <tr key={e.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="py-3 px-4 text-slate-600 font-medium whitespace-nowrap">
                         {new Date(e.expenseDate).toLocaleDateString('en-IN', {
@@ -937,6 +1047,13 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={expensesPagination.page}
+            pageSize={expensesPagination.pageSize}
+            totalItems={expensesPagination.totalItems}
+            onPageChange={expensesPagination.setPage}
+            onPageSizeChange={expensesPagination.setPageSize}
+          />
         </div>
       )}
 
@@ -1012,7 +1129,6 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
                 <input
                   type="text"
                   required
-                  placeholder="e.g. WNMG 080408 Inserts, Castrol Coolant..."
                   value={item.itemName}
                   onChange={(e) => updatePurchaseField(index, 'itemName', e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 focus:border-slate-300 outline-none"
@@ -1030,7 +1146,6 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
                         type="text"
                         required
                         autoFocus
-                        placeholder="Enter custom category..."
                         value={item.category}
                         onChange={(e) => updatePurchaseField(index, 'category', e.target.value)}
                         className="w-full pl-3.5 pr-9 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 focus:border-slate-300 outline-none"
@@ -1071,7 +1186,6 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
                   </label>
                   <input
                     type="text"
-                    placeholder="e.g. Tools India, Local Spares..."
                     value={item.supplierName}
                     onChange={(e) => updatePurchaseField(index, 'supplierName', e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 focus:border-slate-300 outline-none"
@@ -1089,7 +1203,6 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
                     step="0.01"
                     min="0.01"
                     required
-                    placeholder="0"
                     value={item.quantity}
                     onChange={(e) => updatePurchaseField(index, 'quantity', parseFloat(e.target.value) || '')}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 focus:border-slate-300 outline-none"
@@ -1116,7 +1229,6 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
                     step="0.01"
                     min="0"
                     required
-                    placeholder="₹ 0.00"
                     value={item.unitPrice}
                     onChange={(e) => updatePurchaseField(index, 'unitPrice', parseFloat(e.target.value) || '')}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 focus:border-slate-300 outline-none"
@@ -1127,11 +1239,10 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
-                    Bill Number
+                    Invoice No
                   </label>
                   <input
                     type="text"
-                    placeholder="Bill #"
                     value={item.supplierBillNo}
                     onChange={(e) => updatePurchaseField(index, 'supplierBillNo', e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 font-mono focus:border-slate-300 outline-none"
@@ -1140,16 +1251,15 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
-                    Payment Status *
+                    Paid Amount (₹)
                   </label>
-                  <CustomSelect
-                    value={item.paymentStatus}
-                    onChange={(val) => updatePurchaseField(index, 'paymentStatus', val)}
-                    options={[
-                      { value: 'PAID', label: 'Paid' },
-                      { value: 'PENDING', label: 'Pending' },
-                    ]}
-                    searchable={false}
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={item.paidAmount}
+                    onChange={(e) => updatePurchaseField(index, 'paidAmount', e.target.value === '' ? '' : parseFloat(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 font-semibold focus:border-slate-300 outline-none"
                   />
                 </div>
 
@@ -1165,12 +1275,23 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
                 </div>
               </div>
 
-              {item.quantity && item.unitPrice ? (
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex justify-between text-xs font-medium">
-                  <span className="text-slate-500">Item Subtotal:</span>
-                  <span className="font-semibold text-slate-900">
-                    ₹{(Number(item.quantity) * Number(item.unitPrice)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                  </span>
+              {item.quantity && item.unitPrice !== '' ? (
+                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-xs font-medium">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Item Total:</span>
+                    <span className="font-semibold text-slate-900">
+                      ₹{(Number(item.quantity) * Number(item.unitPrice)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Credit:</span>
+                    <span className="font-bold text-rose-700">
+                      ₹{Math.max(
+                        0,
+                        (Number(item.quantity) * Number(item.unitPrice)) - (Number(item.paidAmount) || 0)
+                      ).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
                 </div>
               ) : null}
             </div>
@@ -1183,7 +1304,7 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
               className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl border-2 border-dashed border-slate-200 hover:border-slate-400 bg-slate-50/60 hover:bg-slate-50 text-xs font-semibold text-slate-700 hover:text-slate-900 transition-all active:scale-[0.99]"
             >
               <Plus className="w-4 h-4 text-slate-500" />
-              <span>+ Add Another Purchase</span>
+              <span>Add Another Purchase</span>
             </button>
           )}
 
@@ -1411,6 +1532,92 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
           )}
         </form>
       </SlideOverDrawer>
+
+      {/* Pay Purchase Balance Modal */}
+      <AnimatePresence>
+        {payPurchaseTarget && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.96 }}
+              className="bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 w-full max-w-sm space-y-4"
+            >
+              <div>
+                <h3 className="font-semibold text-slate-900 text-sm">Pay Purchase Credit</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {payPurchaseTarget.itemName} • {payPurchaseTarget.supplierName || 'Local Supplier'}
+                </p>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Total Amount:</span>
+                  <span className="font-semibold text-slate-900">
+                    ₹{parseFloat(payPurchaseTarget.totalAmount.toString()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Already Paid:</span>
+                  <span className="font-medium text-emerald-700">
+                    ₹{Number(payPurchaseTarget.paidAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="flex justify-between border-t border-slate-200 pt-1.5">
+                  <span className="text-slate-700 font-medium">Remaining Credit:</span>
+                  <span className="font-bold text-rose-700">
+                    ₹{(
+                      Number(payPurchaseTarget.balanceAmount || 0) > 0 || Number(payPurchaseTarget.paidAmount || 0) > 0
+                        ? Number(payPurchaseTarget.balanceAmount || 0)
+                        : payPurchaseTarget.paymentStatus === 'PENDING'
+                        ? Number(payPurchaseTarget.totalAmount || 0)
+                        : 0
+                    ).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </div>
+
+              <form onSubmit={handlePayPurchaseBalance} className="space-y-4">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
+                    Pay Amount (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    autoFocus
+                    value={payPurchaseAmount}
+                    onChange={(e) => setPayPurchaseAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-900 focus:border-slate-300 outline-none"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayPurchaseTarget(null);
+                      setPayPurchaseAmount('');
+                    }}
+                    className="px-4 py-2 rounded-2xl bg-white border border-slate-200 text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="px-4 py-2 rounded-2xl bg-white border border-slate-300 text-slate-900 text-xs font-semibold hover:bg-slate-50 hover:border-slate-400 transition-colors whitespace-nowrap"
+                  >
+                    {loading ? 'Saving...' : 'Confirm Payment'}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Delete Confirmation */}
       <AnimatePresence>

@@ -112,7 +112,7 @@ export default function DCPrintView({ dc, onClose }: DCPrintViewProps) {
             <div className="flex justify-between items-center pb-1.5 border-b border-slate-100">
               <span className="text-slate-500 font-medium">Challan No:</span>
               <span className="font-semibold text-sm text-slate-900 font-mono">
-                DC - {dc.dcNumber}
+                DC - {String(dc.dcNumber).padStart(3, '0')}
               </span>
             </div>
 

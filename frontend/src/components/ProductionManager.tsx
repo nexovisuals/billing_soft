@@ -18,13 +18,15 @@ import {
 import { UserSession } from '../types';
 import SlideOverDrawer from './common/SlideOverDrawer';
 import CustomSelect from './common/CustomSelect';
+import TablePagination, { usePagination } from './common/TablePagination';
 
 interface DailyWorkItem {
   id: string;
   workDate: string;
   workerId: string;
-  companyId: string;
+  companyId?: string | null;
   materialId?: string | null;
+  machineNumber?: string | null;
   description: string;
   drawingNumber?: string | null;
   partNumber?: string | null;
@@ -33,10 +35,10 @@ interface DailyWorkItem {
   workingHours?: string | number | null;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'DRAFT';
   remarks?: string | null;
-  company: {
+  company?: {
     id: string;
     name: string;
-  };
+  } | null;
   material?: {
     id: string;
     productName: string;
@@ -57,6 +59,8 @@ interface WorkerProfileItem {
   employeeId: string;
   phoneNumber?: string | null;
   monthlySalary: string | number;
+  hasFoodAllowance?: boolean;
+  staffType?: 'OPERATOR' | 'STAFF';
   user: {
     id: string;
     username: string;
@@ -84,7 +88,6 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
   }, [defaultSubTab]);
   const [entries, setEntries] = useState<DailyWorkItem[]>([]);
   const [workers, setWorkers] = useState<WorkerProfileItem[]>([]);
-  const [companies, setCompanies] = useState<Array<{ id: string; name: string }>>([]);
   const [materials, setMaterials] = useState<Array<{ id: string; productName: string; partNumber?: string | null }>>([]);
   
   const [summary, setSummary] = useState({
@@ -114,13 +117,15 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
   const [newWorkerPassword, setNewWorkerPassword] = useState('');
   const [newWorkerPhone, setNewWorkerPhone] = useState('');
   const [newWorkerSalary, setNewWorkerSalary] = useState<number | ''>('');
+  const [newWorkerHasFoodAllowance, setNewWorkerHasFoodAllowance] = useState(false);
+  const [newWorkerStaffType, setNewWorkerStaffType] = useState<'OPERATOR' | 'STAFF'>('OPERATOR');
 
   // Manual Work Log Drawer & Form State
   const [manualDrawerOpen, setManualDrawerOpen] = useState(false);
   const [editingDailyWork, setEditingDailyWork] = useState<DailyWorkItem | null>(null);
   const [manWorkerId, setManWorkerId] = useState('');
-  const [manCompanyId, setManCompanyId] = useState('');
   const [manMaterialId, setManMaterialId] = useState('');
+  const [manMachineNumber, setManMachineNumber] = useState('');
   const [manDesc, setManDesc] = useState('');
   const [manQtyDone, setManQtyDone] = useState<number | ''>('');
   const [manQtyScrap, setManQtyScrap] = useState<number | ''>('');
@@ -130,8 +135,8 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
   const openCreateManualWork = () => {
     setEditingDailyWork(null);
     setManWorkerId('');
-    setManCompanyId('');
     setManMaterialId('');
+    setManMachineNumber('');
     setManDesc('');
     setManQtyDone('');
     setManQtyScrap('');
@@ -144,8 +149,8 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
   const openEditDailyWork = (item: DailyWorkItem) => {
     setEditingDailyWork(item);
     setManWorkerId(item.workerId);
-    setManCompanyId(item.companyId);
     setManMaterialId(item.materialId || '');
+    setManMachineNumber(item.machineNumber || '');
     setManDesc(item.description);
     setManQtyDone(Number(item.quantityDone));
     setManQtyScrap(Number(item.quantityScrap));
@@ -158,7 +163,7 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [workRes, workerRes, sumRes, compRes, matRes] = await Promise.all([
+      const [workRes, workerRes, sumRes, matRes] = await Promise.all([
         fetch(`${API_BASE_URL}/api/worker/daily-work`, {
           headers: { Authorization: `Bearer ${session.token}` },
         }),
@@ -166,9 +171,6 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
           headers: { Authorization: `Bearer ${session.token}` },
         }),
         fetch(`${API_BASE_URL}/api/worker/production/summary`, {
-          headers: { Authorization: `Bearer ${session.token}` },
-        }),
-        fetch(`${API_BASE_URL}/api/companies`, {
           headers: { Authorization: `Bearer ${session.token}` },
         }),
         fetch(`${API_BASE_URL}/api/materials`, {
@@ -187,10 +189,6 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
       if (sumRes.ok) {
         const data = await sumRes.json();
         setSummary(data);
-      }
-      if (compRes.ok) {
-        const data = await compRes.json();
-        setCompanies(data.companies || []);
       }
       if (matRes.ok) {
         const data = await matRes.json();
@@ -280,6 +278,8 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
     setNewWorkerPassword('');
     setNewWorkerPhone(w.phoneNumber || '');
     setNewWorkerSalary(Number(w.monthlySalary));
+    setNewWorkerHasFoodAllowance(Boolean(w.hasFoodAllowance));
+    setNewWorkerStaffType(w.staffType === 'STAFF' ? 'STAFF' : 'OPERATOR');
     setFormError(null);
     setNewWorkerModal(true);
   };
@@ -356,6 +356,8 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
           password: newWorkerPassword || undefined,
           phoneNumber: newWorkerPhone || undefined,
           monthlySalary: Number(newWorkerSalary) || 18000,
+          hasFoodAllowance: newWorkerHasFoodAllowance,
+          staffType: newWorkerStaffType,
         }),
       });
 
@@ -388,8 +390,8 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
     e.preventDefault();
     setFormError(null);
 
-    if (!manWorkerId || !manCompanyId || !manQtyDone) {
-      setFormError('Please select operator, customer company, and quantity done');
+    if (!manWorkerId || !manMaterialId || !manMachineNumber.trim() || !manQtyDone) {
+      setFormError('Please select operator, material, machine number, and quantity done');
       return;
     }
 
@@ -409,8 +411,8 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
         },
         body: JSON.stringify({
           workerId: manWorkerId,
-          companyId: manCompanyId,
-          materialId: manMaterialId || undefined,
+          materialId: manMaterialId,
+          machineNumber: manMachineNumber.trim(),
           description: manDesc || `CNC machining operation on ${chosenPart?.productName || 'component'}`,
           drawingNumber: chosenPart?.partNumber || undefined,
           partNumber: chosenPart?.partNumber || undefined,
@@ -445,7 +447,8 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
     const matchesSearch =
       item.worker.user.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.worker.employeeId.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.company.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (item.material?.productName && item.material.productName.toLowerCase().includes(searchTerm.toLowerCase())) ||
+      (item.company?.name && item.company.name.toLowerCase().includes(searchTerm.toLowerCase())) ||
       (item.partNumber && item.partNumber.toLowerCase().includes(searchTerm.toLowerCase())) ||
       item.description.toLowerCase().includes(searchTerm.toLowerCase());
 
@@ -465,6 +468,9 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
       (w.phoneNumber && w.phoneNumber.toLowerCase().includes(term))
     );
   });
+
+  const entriesPagination = usePagination(filteredEntries, 10);
+  const workersPagination = usePagination(filteredWorkers, 10);
 
   const totalPayroll = workers.reduce(
     (acc, w) => acc + (parseFloat(w.monthlySalary?.toString() || '0') || 0),
@@ -726,7 +732,8 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
                 <tr>
                   <th className="py-3.5 px-4 whitespace-nowrap text-left">Date</th>
                   <th className="py-3.5 px-4 whitespace-nowrap text-left">Worker</th>
-                  <th className="py-3.5 px-4 whitespace-nowrap text-left">Company</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap text-left">Machine No</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap text-left">Material</th>
                   <th className="py-3.5 px-4 whitespace-nowrap text-left">Part Description</th>
                   <th className="py-3.5 px-4 text-left whitespace-nowrap">Finished Qty</th>
                   <th className="py-3.5 px-4 text-left whitespace-nowrap">Scrap Qty</th>
@@ -737,19 +744,19 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-400 whitespace-nowrap">
+                    <td colSpan={9} className="py-12 text-center text-slate-400 whitespace-nowrap">
                       Loading production entries...
                     </td>
                   </tr>
                 ) : filteredEntries.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-400 whitespace-nowrap">
+                    <td colSpan={9} className="py-12 text-center text-slate-400 whitespace-nowrap">
                       <Clock className="w-8 h-8 mx-auto mb-2 text-slate-300" />
                       No daily work submissions match this filter. Mobile workers can log entries from their phones.
                     </td>
                   </tr>
                 ) : (
-                  filteredEntries.map(e => (
+                  entriesPagination.paginatedItems.map(e => (
                     <tr key={e.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="py-3 px-4 text-slate-600 font-medium whitespace-nowrap">
                         {new Date(e.workDate).toLocaleDateString('en-IN', {
@@ -764,8 +771,11 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
                           ID: {e.worker.employeeId}
                         </div>
                       </td>
+                      <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
+                        {e.machineNumber || '—'}
+                      </td>
                       <td className="py-3 px-4 font-medium text-slate-800 whitespace-nowrap">
-                        {e.company.name}
+                        {e.material?.productName || e.company?.name || '—'}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="font-medium text-slate-900">{e.description}</div>
@@ -856,6 +866,13 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={entriesPagination.page}
+            pageSize={entriesPagination.pageSize}
+            totalItems={entriesPagination.totalItems}
+            onPageChange={entriesPagination.setPage}
+            onPageSizeChange={entriesPagination.setPageSize}
+          />
         </div>
       ) : activeTab === 'workers' ? (
         /* Sub-View 2: Worker Roster Table */
@@ -885,7 +902,7 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
                     </td>
                   </tr>
                 ) : (
-                  filteredWorkers.map(w => (
+                  workersPagination.paginatedItems.map(w => (
                     <tr key={w.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="py-3 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
                         {w.employeeId}
@@ -940,6 +957,13 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={workersPagination.page}
+            pageSize={workersPagination.pageSize}
+            totalItems={workersPagination.totalItems}
+            onPageChange={workersPagination.setPage}
+            onPageSizeChange={workersPagination.setPageSize}
+          />
         </div>
       ) : null}
 
@@ -996,49 +1020,46 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
 
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
-                Customer Company *
+                Material *
               </label>
               <CustomSelect
-                value={manCompanyId}
-                onChange={(val) => setManCompanyId(val)}
-                options={companies.map((c) => ({
-                  value: c.id,
-                  label: c.name,
+                value={manMaterialId}
+                onChange={(val) => setManMaterialId(val)}
+                options={materials.map((m) => ({
+                  value: m.id,
+                  label: m.productName,
+                  sublabel: m.partNumber ? `Part: ${m.partNumber}` : undefined,
                 }))}
-                placeholder="-- Select Customer Company --"
+                placeholder="-- Select Material --"
               />
             </div>
           </div>
 
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
-              Product (Optional)
-            </label>
-            <CustomSelect
-              value={manMaterialId}
-              onChange={(val) => setManMaterialId(val)}
-              options={[
-                { value: '', label: '-- Select Product (Optional) --' },
-                ...materials.map((m) => ({
-                  value: m.id,
-                  label: m.productName,
-                  sublabel: m.partNumber ? `Part: ${m.partNumber}` : undefined,
-                })),
-              ]}
-              placeholder="-- Select Product (Optional) --"
-            />
-          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
+                Machine Number *
+              </label>
+              <input
+                type="text"
+                required
+                value={manMachineNumber}
+                onChange={(e) => setManMachineNumber(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 font-mono focus:outline-none focus:border-slate-300"
+              />
+            </div>
 
-          <div>
-            <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
-              Work Description
-            </label>
-            <input
-              type="text"
-              value={manDesc}
-              onChange={e => setManDesc(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 font-normal focus:outline-none focus:border-slate-300"
-            />
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
+                Work Description
+              </label>
+              <input
+                type="text"
+                value={manDesc}
+                onChange={e => setManDesc(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 font-normal focus:outline-none focus:border-slate-300"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-3 gap-3">
@@ -1272,6 +1293,49 @@ export default function ProductionManager({ session, defaultSubTab = 'queue' }: 
               />
             </div>
           </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
+              Category
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setNewWorkerStaffType('OPERATOR')}
+                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all ${
+                  newWorkerStaffType === 'OPERATOR'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Operator
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewWorkerStaffType('STAFF')}
+                className={`py-2 px-3 rounded-xl text-xs font-semibold border transition-all ${
+                  newWorkerStaffType === 'STAFF'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Office Staff
+              </button>
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 cursor-pointer">
+            <div>
+              <span className="block text-xs font-semibold text-slate-900">Food Allowance</span>
+              <span className="block text-[11px] text-slate-500">₹80/day (Normal Shift) or ₹120/day (Double Shift)</span>
+            </div>
+            <input
+              type="checkbox"
+              checked={newWorkerHasFoodAllowance}
+              onChange={(e) => setNewWorkerHasFoodAllowance(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 text-slate-900 focus:ring-0"
+            />
+          </label>
         </form>
       </SlideOverDrawer>
     </div>

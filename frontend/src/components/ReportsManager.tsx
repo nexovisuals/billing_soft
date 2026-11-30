@@ -1,9 +1,11 @@
 import { API_BASE_URL } from '../config';
 import { useState, useEffect, useMemo } from 'react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import {
   BarChart3,
   FileSpreadsheet,
-  Printer,
+  Download,
   Search,
   Layers,
   Truck,
@@ -26,6 +28,7 @@ import {
 import { UserSession } from '../types';
 import CustomDatePicker from './common/CustomDatePicker';
 import CustomSelect from './common/CustomSelect';
+import TablePagination from './common/TablePagination';
 
 interface ReportsManagerProps {
   session: UserSession;
@@ -153,7 +156,17 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
   const [expenses, setExpenses] = useState<any[]>([]);
   const [productionLogs, setProductionLogs] = useState<any[]>([]);
   const [stockLedger, setStockLedger] = useState<any[]>([]);
+  const [stockReceipts, setStockReceipts] = useState<any[]>([]);
+  const [stockReportMode, setStockReportMode] = useState<'customer_dc' | 'ledger'>('customer_dc');
+  const [reportPage, setReportPage] = useState(1);
+  const [reportPageSize, setReportPageSize] = useState(10);
   const [salaryRecords, setSalaryRecords] = useState<any[]>([]);
+
+  useEffect(() => {
+    setReportPage(1);
+  }, [selectedReport, stockReportMode, dateFrom, dateTo, selectedCompanyId, selectedWorkerId, selectedCategory, searchQuery]);
+
+  const paginate = <T,>(arr: T[]) => arr.slice((reportPage - 1) * reportPageSize, reportPage * reportPageSize);
 
   // Fetch all necessary data
   useEffect(() => {
@@ -187,6 +200,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         expRes,
         prodRes,
         stockRes,
+        receiptsRes,
         salRes,
       ] = await Promise.all([
         fetch(`${API_BASE_URL}/api/companies`, { headers }).catch(() => null),
@@ -198,6 +212,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         fetch(`${API_BASE_URL}/api/expenses/operating`, { headers }).catch(() => null),
         fetch(`${API_BASE_URL}/api/worker/daily-work`, { headers }).catch(() => null),
         fetch(`${API_BASE_URL}/api/stock/ledger`, { headers }).catch(() => null),
+        fetch(`${API_BASE_URL}/api/stock/receipts?order=asc`, { headers }).catch(() => null),
         fetch(`${API_BASE_URL}/api/salary/records`, { headers }).catch(() => null),
       ]);
 
@@ -236,6 +251,10 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
       if (stockRes?.ok) {
         const d = await stockRes.json();
         setStockLedger(d.ledger || []);
+      }
+      if (receiptsRes?.ok) {
+        const d = await receiptsRes.json();
+        setStockReceipts(d.receipts || []);
       }
       if (salRes?.ok) {
         const d = await salRes.json();
@@ -281,7 +300,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         const q = searchQuery.toLowerCase();
         const num = (inv.invoiceNumber || '').toLowerCase();
         const comp = (inv.company?.name || '').toLowerCase();
-        if (!num.includes(q) && !comp.includes(q)) return false;
+        const yourDc = (inv.dispatchChallanRef || '').toLowerCase();
+        const custDc = (inv.customerDcRef || '').toLowerCase();
+        if (!num.includes(q) && !comp.includes(q) && !yourDc.includes(q) && !custDc.includes(q)) return false;
       }
       return true;
     });
@@ -311,11 +332,27 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         const num = String(dc.dcNumber || '').toLowerCase();
         const comp = (dc.company?.name || '').toLowerCase();
         const po = (dc.yourOrderNo || '').toLowerCase();
-        if (!num.includes(q) && !comp.includes(q) && !po.includes(q)) return false;
+        const custDc = (dc.customerDcRef || '').toLowerCase();
+        if (!num.includes(q) && !comp.includes(q) && !po.includes(q) && !custDc.includes(q)) return false;
       }
       return true;
     });
   }, [dcs, dateFrom, dateTo, selectedCompanyId, searchQuery]);
+
+  const filteredStockReceipts = useMemo(() => {
+    return stockReceipts.filter((r) => {
+      if (!isDateInRange(r.receiptDate || r.createdAt)) return false;
+      if (selectedCompanyId !== 'ALL' && r.companyId !== selectedCompanyId) return false;
+      if (searchQuery) {
+        const q = searchQuery.toLowerCase();
+        const comp = (r.company?.name || '').toLowerCase();
+        const mat = (r.material?.productName || '').toLowerCase();
+        const dcNo = (r.customerDcNo || '').toLowerCase();
+        if (!comp.includes(q) && !mat.includes(q) && !dcNo.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [stockReceipts, dateFrom, dateTo, selectedCompanyId, searchQuery]);
 
   const filteredStock = useMemo(() => {
     return stockLedger.filter((s) => {
@@ -404,11 +441,13 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
 
   const handleExport = () => {
     if (selectedReport === 'invoices') {
-      const headers = ['Invoice No', 'Date', 'Customer Company', 'Taxable Value', 'GST Amount', 'Total Amount', 'Paid', 'Balance Due', 'Status'];
+      const headers = ['Invoice No', 'Date', 'Customer Company', 'Your DC Ref', 'Customer DC Ref', 'Taxable Value', 'GST Amount', 'Total Amount', 'Paid', 'Balance Due', 'Status'];
       const rows = filteredInvoices.map((inv) => [
         inv.invoiceNumber,
         new Date(inv.invoiceDate).toLocaleDateString('en-GB'),
         inv.company?.name || 'N/A',
+        inv.dispatchChallanRef || '—',
+        inv.customerDcRef || '—',
         Number(inv.taxableValue || inv.taxableAmount || 0).toFixed(2),
         (Number(inv.cgstAmount || 0) + Number(inv.sgstAmount || 0) + Number(inv.igstAmount || 0)).toFixed(2),
         Number(inv.totalAmount || 0).toFixed(2),
@@ -418,40 +457,70 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
       ]);
       exportToCSV('SVT_Invoices_GST_Report', headers, rows);
     } else if (selectedReport === 'payments') {
-      const headers = ['Date', 'Customer Company', 'Linked Invoice', 'Payment Mode', 'Reference No', 'Amount Paid', 'Remaining Balance'];
+      const headers = ['Date', 'Customer Company', 'Payment Mode', 'Reference No', 'Linked Invoice', 'Amount (₹)', 'Credit (₹)', 'Debit (₹)', 'Invoice Balance Due (₹)'];
       const rows = filteredPayments.map((p) => [
         new Date(p.paymentDate).toLocaleDateString('en-GB'),
         p.company?.name || 'N/A',
-        p.invoice?.invoiceNumber || 'Advance',
         p.paymentMode,
         p.referenceNo || '—',
+        p.invoice?.invoiceNumber || 'Advance / General',
         Number(p.amount || 0).toFixed(2),
+        Number(p.creditAmount || 0).toFixed(2),
+        Number(p.debitAmount || 0).toFixed(2),
         p.invoice ? Number(p.invoice.balanceDue || 0).toFixed(2) : '—',
       ]);
       exportToCSV('SVT_Customer_Payments_Report', headers, rows);
     } else if (selectedReport === 'dcs') {
-      const headers = ['DC Number', 'Date', 'Customer Company', 'Order / PO Ref', 'E-Way Bill', 'Status'];
-      const rows = filteredDCs.map((dc) => [
-        `DC #${dc.dcNumber}`,
-        new Date(dc.dcDate).toLocaleDateString('en-GB'),
-        dc.company?.name || 'N/A',
-        dc.yourOrderNo || '—',
-        dc.ewayBillNumber || '—',
-        dc.status,
-      ]);
+      const headers = ['DC Number', 'Date', 'Customer Company', 'Material & Qty', 'Customer DC(s)', 'E-Way Bill', 'Status'];
+      const rows = filteredDCs.map((dc) => {
+        const custDc = dc.allocations && dc.allocations.length > 0
+          ? dc.allocations.map((a: any) => `${a.receipt?.customerDcNo} (${a.allocatedQty})`).join(', ')
+          : (dc.customerDcRef || '—');
+        const matQty = (dc.items || []).map((it: any) => `${it.description} (${it.quantity} ${it.uom})`).join(', ');
+        return [
+          `DC #${String(dc.dcNumber).padStart(3, '0')}`,
+          new Date(dc.dcDate).toLocaleDateString('en-GB'),
+          dc.company?.name || 'N/A',
+          matQty || '—',
+          custDc,
+          dc.ewayBillNumber || '—',
+          dc.status,
+        ];
+      });
       exportToCSV('SVT_Delivery_Challan_Report', headers, rows);
     } else if (selectedReport === 'stock') {
-      const headers = ['Date', 'Customer Company', 'Product / Material', 'Movement Type', 'Qty In', 'Qty Out', 'Balance'];
-      const rows = filteredStock.map((s) => [
-        new Date(s.transactionDate || s.createdAt).toLocaleDateString('en-GB'),
-        s.company?.name || '—',
-        s.material?.productName || 'Raw Material',
-        s.movementType || 'ADJUSTMENT',
-        s.quantityIn || '0',
-        s.quantityOut || '0',
-        s.balance || '0',
-      ]);
-      exportToCSV('SVT_Customer_Stock_Report', headers, rows);
+      if (stockReportMode === 'customer_dc') {
+        const headers = ['Date', 'Customer DC No', 'Customer Company', 'Material', 'Received Qty', 'Used Qty', 'Remaining Qty', 'Status'];
+        const rows = filteredStockReceipts.map((r) => {
+          const rec = Number(r.quantity || 0);
+          const used = Number(r.consumedQty || 0);
+          const rem = Math.max(0, rec - used);
+          const status = rem <= 0 ? 'Completed' : used > 0 ? 'In Progress' : 'Open';
+          return [
+            new Date(r.receiptDate || r.createdAt).toLocaleDateString('en-GB'),
+            r.customerDcNo,
+            r.company?.name || '—',
+            r.material?.productName || 'Raw Material',
+            `${rec} ${r.uom || 'nos'}`,
+            `${used} ${r.uom || 'nos'}`,
+            `${rem} ${r.uom || 'nos'}`,
+            status,
+          ];
+        });
+        exportToCSV('SVT_Customer_DC_Stock_Report', headers, rows);
+      } else {
+        const headers = ['Date', 'Customer Company', 'Product / Material', 'Movement Type', 'Qty In', 'Qty Out', 'Balance'];
+        const rows = filteredStock.map((s) => [
+          new Date(s.transactionDate || s.createdAt).toLocaleDateString('en-GB'),
+          s.company?.name || '—',
+          s.material?.productName || 'Raw Material',
+          s.movementType || 'ADJUSTMENT',
+          s.quantityIn || '0',
+          s.quantityOut || '0',
+          s.balance || '0',
+        ]);
+        exportToCSV('SVT_Customer_Stock_Report', headers, rows);
+      }
     } else if (selectedReport === 'purchases') {
       const headers = ['Date', 'Item Description', 'Category', 'Quantity', 'Unit Price', 'Total Amount', 'Bill No'];
       const rows = filteredPurchases.map((p) => [
@@ -505,8 +574,245 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
     }
   };
 
-  const handlePrint = () => {
-    window.print();
+  const handleDownloadPDF = () => {
+    const defaultWorkshop = {
+      workshopName: 'Shri Varshini Technologies',
+      gstin: '33AGSFS0004K1Z8',
+      address: '3/176, SF No 372/2, Saravanampatti to Thudiyalur Road, Vellakinar Village',
+      city: 'Saravanampatti, Coimbatore',
+      state: 'Tamil Nadu',
+      pincode: '641035',
+      phoneNumber: '98422 66085',
+      email: 'shrivarshinitech@gmail.com',
+    };
+
+    let companyInfo = defaultWorkshop;
+    try {
+      const saved = localStorage.getItem('svt_workshop_settings');
+      if (saved) companyInfo = { ...defaultWorkshop, ...JSON.parse(saved) };
+    } catch {
+      // ignore
+    }
+
+    const meta = REPORT_CATALOG.find((r) => r.id === selectedReport);
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+    // Company Header
+    doc.setFontSize(14);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(companyInfo.workshopName, 14, 14);
+
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(71, 85, 105);
+    const addrLine = [companyInfo.address, companyInfo.city, companyInfo.state, companyInfo.pincode]
+      .filter(Boolean)
+      .join(', ');
+    doc.text(addrLine, 14, 19.5);
+    doc.text(
+      `GSTIN: ${companyInfo.gstin || '—'}   |   Phone: ${companyInfo.phoneNumber || '—'}   |   Email: ${companyInfo.email || '—'}`,
+      14,
+      24
+    );
+
+    doc.setDrawColor(203, 213, 225);
+    doc.line(14, 27, 283, 27);
+
+    // Report Title & Active Period
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(meta?.title || 'Report', 14, 33);
+
+    const filterParts: string[] = [];
+    if (dateFrom && dateTo) filterParts.push(`Period: ${dateFrom} to ${dateTo}`);
+    else if (dateFrom) filterParts.push(`From: ${dateFrom}`);
+    else if (dateTo) filterParts.push(`Up to: ${dateTo}`);
+    if (selectedCompanyId !== 'ALL') {
+      const compName = companies.find((c) => c.id === selectedCompanyId)?.name;
+      if (compName) filterParts.push(`Customer: ${compName}`);
+    }
+    if (filterParts.length > 0) {
+      doc.setFontSize(8.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(100, 116, 139);
+      doc.text(filterParts.join('   |   '), 14, 37.5);
+    }
+
+    let headers: string[] = [];
+    let body: (string | number)[][] = [];
+    let foot: (string | number)[][] = [];
+    let fileName = 'SVT_Report.pdf';
+
+    if (selectedReport === 'invoices') {
+      fileName = 'SVT_Invoices_GST_Report.pdf';
+      headers = ['Invoice No', 'Date', 'Customer Company', 'Your DC Ref', 'Customer DC Ref', 'Taxable (Rs)', 'GST (Rs)', 'Total (Rs)', 'Paid (Rs)', 'Balance (Rs)', 'Status'];
+      body = filteredInvoices.map((inv) => [
+        inv.invoiceNumber,
+        new Date(inv.invoiceDate).toLocaleDateString('en-IN'),
+        inv.company?.name || 'N/A',
+        inv.dispatchChallanRef || '—',
+        inv.customerDcRef || '—',
+        Number(inv.taxableValue || inv.taxableAmount || 0).toFixed(2),
+        (Number(inv.cgstAmount || 0) + Number(inv.sgstAmount || 0) + Number(inv.igstAmount || 0)).toFixed(2),
+        Number(inv.totalAmount || 0).toFixed(2),
+        Number(inv.paidAmount || 0).toFixed(2),
+        Number(inv.balanceDue || 0).toFixed(2),
+        inv.status,
+      ]);
+      const totAmt = filteredInvoices.reduce((a, b) => a + Number(b.totalAmount || 0), 0);
+      const totBal = filteredInvoices.reduce((a, b) => a + Number(b.balanceDue || 0), 0);
+      foot = [['', '', '', '', 'Totals', '', '', totAmt.toFixed(2), '', totBal.toFixed(2), '']];
+    } else if (selectedReport === 'payments') {
+      fileName = 'SVT_Customer_Payments_Report.pdf';
+      headers = ['Date', 'Customer Company', 'Linked Invoice', 'Mode', 'Reference No', 'Amount (Rs)', 'Credit (Rs)', 'Debit (Rs)', 'Balance Due (Rs)'];
+      let sumAmt = 0;
+      let sumCr = 0;
+      let sumDr = 0;
+      const seenInvs = new Set<string>();
+      let sumBal = 0;
+      body = filteredPayments.map((p) => {
+        const a = p.paymentMode !== 'Credit Note' && p.paymentMode !== 'Debit Note' ? Number(p.amount || 0) : 0;
+        const c = Number(p.creditAmount || 0) + (p.paymentMode === 'Credit Note' ? Number(p.amount || 0) : 0);
+        const d = Number(p.debitAmount || 0) + (p.paymentMode === 'Debit Note' ? Number(p.amount || 0) : 0);
+        sumAmt += a;
+        sumCr += c;
+        sumDr += d;
+        if (p.invoice && !seenInvs.has(p.invoice.id)) {
+          seenInvs.add(p.invoice.id);
+          sumBal += Number(p.invoice.balanceDue || 0);
+        }
+        return [
+          new Date(p.paymentDate).toLocaleDateString('en-IN'),
+          p.company?.name || 'N/A',
+          p.invoice?.invoiceNumber || 'Advance',
+          p.paymentMode,
+          p.referenceNo || '—',
+          a > 0 ? a.toFixed(2) : '—',
+          c > 0 ? c.toFixed(2) : '—',
+          d > 0 ? d.toFixed(2) : '—',
+          p.invoice ? Number(p.invoice.balanceDue || 0).toFixed(2) : '—',
+        ];
+      });
+      foot = [['', '', '', '', 'Totals', sumAmt.toFixed(2), sumCr.toFixed(2), sumDr.toFixed(2), sumBal.toFixed(2)]];
+    } else if (selectedReport === 'dcs') {
+      fileName = 'SVT_Delivery_Challan_Report.pdf';
+      headers = ['DC No', 'Date', 'Customer Company', 'Material & Qty', 'Customer DC(s)', 'E-Way Bill', 'Status'];
+      body = filteredDCs.map((dc) => {
+        const custDc = dc.allocations && dc.allocations.length > 0
+          ? dc.allocations.map((a: any) => `${a.receipt?.customerDcNo} (${a.allocatedQty})`).join(', ')
+          : (dc.customerDcRef || '—');
+        const matQty = (dc.items || []).map((it: any) => `${it.description} (${it.quantity} ${it.uom})`).join(', ');
+        return [
+          `DC #${String(dc.dcNumber).padStart(3, '0')}`,
+          new Date(dc.dcDate).toLocaleDateString('en-IN'),
+          dc.company?.name || 'N/A',
+          matQty || '—',
+          custDc,
+          dc.ewayBillNumber || '—',
+          dc.status,
+        ];
+      });
+    } else if (selectedReport === 'stock') {
+      if (stockReportMode === 'customer_dc') {
+        fileName = 'SVT_Customer_DC_Stock_Report.pdf';
+        headers = ['Date', 'Customer DC No', 'Customer Company', 'Material', 'Received', 'Used', 'Remaining', 'Status'];
+        body = filteredStockReceipts.map((r) => {
+          const rec = Number(r.quantity || 0);
+          const used = Number(r.consumedQty || 0);
+          const rem = Math.max(0, rec - used);
+          const status = rem <= 0 ? 'Completed' : used > 0 ? 'In Progress' : 'Open';
+          return [
+            new Date(r.receiptDate || r.createdAt).toLocaleDateString('en-IN'),
+            r.customerDcNo,
+            r.company?.name || '—',
+            r.material?.productName || 'Raw Material',
+            `${rec} ${r.uom || 'nos'}`,
+            `${used} ${r.uom || 'nos'}`,
+            `${rem} ${r.uom || 'nos'}`,
+            status,
+          ];
+        });
+      } else {
+        fileName = 'SVT_Customer_Stock_Report.pdf';
+        headers = ['Date', 'Customer Company', 'Product / Material', 'Movement Type', 'Qty In', 'Qty Out', 'Balance'];
+        body = filteredStock.map((s) => [
+          new Date(s.transactionDate || s.createdAt).toLocaleDateString('en-IN'),
+          s.company?.name || '—',
+          s.material?.productName || 'Raw Material',
+          s.movementType || 'ADJUSTMENT',
+          s.quantityIn || '0',
+          s.quantityOut || '0',
+          s.balance || '0',
+        ]);
+      }
+    } else if (selectedReport === 'purchases') {
+      fileName = 'SVT_Workshop_Purchases_Report.pdf';
+      headers = ['Date', 'Item Description', 'Category', 'Quantity', 'Unit Price (Rs)', 'Total (Rs)', 'Invoice No'];
+      body = filteredPurchases.map((p) => [
+        new Date(p.purchaseDate || p.createdAt).toLocaleDateString('en-IN'),
+        p.itemName,
+        p.category,
+        `${p.quantity} ${p.uom || 'pcs'}`,
+        Number(p.unitPrice || 0).toFixed(2),
+        Number(p.totalAmount || 0).toFixed(2),
+        p.supplierBillNo || '—',
+      ]);
+    } else if (selectedReport === 'expenses') {
+      fileName = 'SVT_Operating_Expenses_Report.pdf';
+      headers = ['Date', 'Category', 'Description', 'Amount (Rs)', 'Payment Mode', 'Reference No'];
+      body = filteredExpenses.map((e) => [
+        new Date(e.expenseDate || e.createdAt).toLocaleDateString('en-IN'),
+        e.category,
+        e.description,
+        Number(e.amount || 0).toFixed(2),
+        e.paymentMode || 'Cash',
+        e.referenceNo || '—',
+      ]);
+    } else if (selectedReport === 'production') {
+      fileName = 'SVT_Daily_Production_Report.pdf';
+      headers = ['Date', 'Worker Name', 'Machine No', 'Material', 'Work Description', 'Finished', 'Scrap', 'Hours', 'Status'];
+      body = filteredProduction.map((log) => [
+        new Date(log.workDate).toLocaleDateString('en-IN'),
+        log.worker?.user?.fullName || 'Worker',
+        log.machineNumber || '—',
+        log.material?.productName || log.company?.name || '—',
+        log.description,
+        log.quantityDone,
+        log.quantityScrap || 0,
+        log.workingHours || '—',
+        log.status,
+      ]);
+    } else if (selectedReport === 'salary') {
+      fileName = 'SVT_Salary_Payroll_Report.pdf';
+      headers = ['Month', 'Worker Name', 'ID', 'Base (Rs)', 'Deduct (Rs)', 'OT (Rs)', 'Shifts (Rs)', 'Food (Rs)', 'Net (Rs)', 'Status'];
+      body = filteredSalaries.map((sal) => [
+        sal.monthYear,
+        sal.worker?.user?.fullName || 'Worker',
+        sal.worker?.employeeId || '—',
+        Number(sal.baseSalary || 0).toFixed(2),
+        Number(sal.absenceDeduct || 0).toFixed(2),
+        Number(sal.approvedOtAmt || 0).toFixed(2),
+        Number(sal.approvedShiftAmt || 0).toFixed(2),
+        Number(sal.foodAllowance || 0).toFixed(2),
+        Number(sal.netSalary || 0).toFixed(2),
+        sal.isPaid ? 'PAID' : 'PENDING',
+      ]);
+    }
+
+    autoTable(doc, {
+      head: [headers],
+      body,
+      foot: foot.length > 0 ? foot : undefined,
+      startY: filterParts.length > 0 ? 41 : 37,
+      styles: { fontSize: 8, cellPadding: 2.5 },
+      headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
+      footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+      theme: 'grid',
+    });
+
+    doc.save(fileName);
   };
 
   // Generate share summary text
@@ -688,11 +994,11 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
           </button>
 
           <button
-            onClick={handlePrint}
+            onClick={handleDownloadPDF}
             className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-semibold hover:bg-slate-50 transition-all shadow-2xs whitespace-nowrap shrink-0"
           >
-            <Printer className="w-4 h-4 text-slate-600 shrink-0" />
-            <span>Print Report</span>
+            <Download className="w-4 h-4 text-slate-600 shrink-0" />
+            <span>Download PDF</span>
           </button>
 
           <button
@@ -811,6 +1117,8 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                   <th className="py-3 px-4">Invoice No</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Customer Company</th>
+                  <th className="py-3 px-4">Your DC</th>
+                  <th className="py-3 px-4">Customer DC</th>
                   <th className="py-3 px-4 text-right">Taxable Value</th>
                   <th className="py-3 px-4 text-right">GST Amount</th>
                   <th className="py-3 px-4 text-right">Grand Total</th>
@@ -822,16 +1130,18 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               <tbody className="divide-y divide-slate-100">
                 {filteredInvoices.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="py-10 text-center text-slate-400">
+                    <td colSpan={11} className="py-10 text-center text-slate-400">
                       No invoices found for the selected filters.
                     </td>
                   </tr>
                 ) : (
-                  filteredInvoices.map((inv) => (
+                  paginate(filteredInvoices).map((inv) => (
                     <tr key={inv.id} className="hover:bg-slate-50/60">
                       <td className="py-3 px-4 font-mono font-semibold text-slate-900">{inv.invoiceNumber}</td>
                       <td className="py-3 px-4 text-slate-600">{new Date(inv.invoiceDate).toLocaleDateString('en-IN')}</td>
                       <td className="py-3 px-4 font-medium text-slate-900">{inv.company?.name || '—'}</td>
+                      <td className="py-3 px-4 font-mono text-slate-700">{inv.dispatchChallanRef || '—'}</td>
+                      <td className="py-3 px-4 font-mono text-indigo-700">{inv.customerDcRef || '—'}</td>
                       <td className="py-3 px-4 text-right font-mono">₹{Number(inv.taxableValue || inv.taxableAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                       <td className="py-3 px-4 text-right font-mono text-slate-600">₹{(Number(inv.cgstAmount || 0) + Number(inv.sgstAmount || 0) + Number(inv.igstAmount || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                       <td className="py-3 px-4 text-right font-semibold text-slate-900 font-mono">₹{Number(inv.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
@@ -850,7 +1160,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               </tbody>
               <tfoot className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-900 text-xs">
                 <tr>
-                  <td colSpan={3} className="py-3 px-4 text-right">Totals:</td>
+                  <td colSpan={5} className="py-3 px-4 text-right">Totals:</td>
                   <td className="py-3 px-4 text-right font-mono">₹{filteredInvoices.reduce((acc, i) => acc + Number(i.taxableValue || i.taxableAmount || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                   <td className="py-3 px-4 text-right font-mono">₹{filteredInvoices.reduce((acc, i) => acc + (Number(i.cgstAmount || 0) + Number(i.sgstAmount || 0) + Number(i.igstAmount || 0)), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                   <td className="py-3 px-4 text-right font-mono">₹{filteredInvoices.reduce((acc, i) => acc + Number(i.totalAmount || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
@@ -861,63 +1171,151 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               </tfoot>
             </table>
           </div>
+          <TablePagination page={reportPage} pageSize={reportPageSize} totalItems={filteredInvoices.length} onPageChange={setReportPage} onPageSizeChange={(s) => { setReportPageSize(s); setReportPage(1); }} />
         </div>
       )}
 
       {/* 2. Customer Payments Report */}
-      {selectedReport === 'payments' && (
-        <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-700">
-              <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                <tr>
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Customer Company</th>
-                  <th className="py-3 px-4">Linked Invoice</th>
-                  <th className="py-3 px-4">Payment Mode</th>
-                  <th className="py-3 px-4">Reference No</th>
-                  <th className="py-3 px-4 text-right">Amount Paid</th>
-                  <th className="py-3 px-4 text-right">Remaining Balance</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredPayments.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-10 text-center text-slate-400">
-                      No payment records found.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredPayments.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50/60">
-                      <td className="py-3 px-4 text-slate-600">{new Date(p.paymentDate).toLocaleDateString('en-IN')}</td>
-                      <td className="py-3 px-4 font-semibold text-slate-900">{p.company?.name || '—'}</td>
-                      <td className="py-3 px-4 font-mono">{p.invoice?.invoiceNumber || <span className="text-slate-400 italic">Advance</span>}</td>
-                      <td className="py-3 px-4">
-                        <span className="inline-flex px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
-                          {p.paymentMode}
-                        </span>
+      {selectedReport === 'payments' && (() => {
+        const bankCashTotal = filteredPayments
+          .filter((p) => p.paymentMode !== 'Credit Note' && p.paymentMode !== 'Debit Note')
+          .reduce((acc, p) => acc + Number(p.amount || 0), 0);
+        const creditTotal = filteredPayments.reduce(
+          (acc, p) => acc + Number(p.creditAmount || 0) + (p.paymentMode === 'Credit Note' ? Number(p.amount || 0) : 0),
+          0
+        );
+        const debitTotal = filteredPayments.reduce(
+          (acc, p) => acc + Number(p.debitAmount || 0) + (p.paymentMode === 'Debit Note' ? Number(p.amount || 0) : 0),
+          0
+        );
+        const netSettled = bankCashTotal + creditTotal - debitTotal;
+
+        // Unique linked invoices balance sum
+        const seenInvs = new Set<string>();
+        let totalLinkedBalance = 0;
+        filteredPayments.forEach((p) => {
+          if (p.invoice && !seenInvs.has(p.invoice.id)) {
+            seenInvs.add(p.invoice.id);
+            totalLinkedBalance += Number(p.invoice.balanceDue || 0);
+          }
+        });
+
+        return (
+          <div className="space-y-4">
+            <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-700">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <tr>
+                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-4">Customer Company</th>
+                      <th className="py-3 px-4">Linked Invoice</th>
+                      <th className="py-3 px-4">Payment Mode</th>
+                      <th className="py-3 px-4">Reference No</th>
+                      <th className="py-3 px-4 text-right">Amount (₹)</th>
+                      <th className="py-3 px-4 text-right">Credit (₹)</th>
+                      <th className="py-3 px-4 text-right">Debit (₹)</th>
+                      <th className="py-3 px-4 text-right">Remaining Balance (₹)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredPayments.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="py-10 text-center text-slate-400">
+                          No payment records found.
+                        </td>
+                      </tr>
+                    ) : (
+                      paginate(filteredPayments).map((p) => {
+                        const rowAmount = p.paymentMode !== 'Credit Note' && p.paymentMode !== 'Debit Note' ? Number(p.amount || 0) : 0;
+                        const rowCredit = Number(p.creditAmount || 0) + (p.paymentMode === 'Credit Note' ? Number(p.amount || 0) : 0);
+                        const rowDebit = Number(p.debitAmount || 0) + (p.paymentMode === 'Debit Note' ? Number(p.amount || 0) : 0);
+                        return (
+                          <tr key={p.id} className="hover:bg-slate-50/60">
+                            <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                              {new Date(p.paymentDate).toLocaleDateString('en-IN')}
+                            </td>
+                            <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                              {p.company?.name || '—'}
+                            </td>
+                            <td className="py-3 px-4 font-mono whitespace-nowrap">
+                              {p.invoice?.invoiceNumber || <span className="text-slate-400 italic">Advance</span>}
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span className="inline-flex px-2 py-0.5 rounded text-[10px] font-semibold border bg-slate-100 text-slate-700 border-slate-200">
+                                {p.paymentMode}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 font-mono text-slate-600 whitespace-nowrap">
+                              {p.referenceNo || '—'}
+                            </td>
+                            <td className="py-3 px-4 text-right font-bold font-mono text-emerald-700 whitespace-nowrap">
+                              {rowAmount > 0 ? `₹${rowAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                            </td>
+                            <td className="py-3 px-4 text-right font-semibold font-mono text-slate-700 whitespace-nowrap">
+                              {rowCredit > 0 ? `₹${rowCredit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                            </td>
+                            <td className="py-3 px-4 text-right font-semibold font-mono text-slate-700 whitespace-nowrap">
+                              {rowDebit > 0 ? `₹${rowDebit.toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                            </td>
+                            <td className="py-3 px-4 text-right font-semibold font-mono text-slate-900 whitespace-nowrap">
+                              {p.invoice ? (
+                                <span
+                                  className={
+                                    Number(p.invoice.balanceDue || 0) <= 0 ? 'text-emerald-700' : 'text-slate-900'
+                                  }
+                                >
+                                  ₹{Number(p.invoice.balanceDue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                                  {Number(p.invoice.balanceDue || 0) <= 0 && (
+                                    <span className="ml-1 text-[10px] text-emerald-600 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                                      Paid
+                                    </span>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                  <tfoot className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-900 text-xs">
+                    <tr>
+                      <td colSpan={5} className="py-2.5 px-4 text-right text-slate-600">
+                        Totals:
                       </td>
-                      <td className="py-3 px-4 font-mono text-slate-600">{p.referenceNo || '—'}</td>
-                      <td className="py-3 px-4 text-right font-bold text-emerald-700 font-mono">+₹{Number(p.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-right font-semibold font-mono text-slate-900">
-                        {p.invoice ? `₹${Number(p.invoice.balanceDue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                      <td className="py-2.5 px-4 text-right font-mono text-emerald-700 font-bold">
+                        ₹{bankCashTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-slate-900 font-bold">
+                        ₹{creditTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-slate-900 font-bold">
+                        ₹{debitTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-rose-700 font-bold">
+                        ₹{totalLinkedBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })} Due
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-              <tfoot className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-900 text-xs">
-                <tr>
-                  <td colSpan={5} className="py-3 px-4 text-right">Total Collections:</td>
-                  <td className="py-3 px-4 text-right font-mono text-emerald-700 font-bold">₹{filteredPayments.reduce((acc, p) => acc + Number(p.amount || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                  <td></td>
-                </tr>
-              </tfoot>
-            </table>
+                    <tr className="border-t border-slate-300 bg-slate-100 font-bold">
+                      <td colSpan={5} className="py-3 px-4 text-right">
+                        Net Settled (Collections + Credit − Debit):
+                      </td>
+                      <td colSpan={3} className="py-3 px-4 text-right font-mono text-slate-900 font-bold">
+                        ₹{netSettled.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+              <TablePagination page={reportPage} pageSize={reportPageSize} totalItems={filteredPayments.length} onPageChange={setReportPage} onPageSizeChange={(s) => { setReportPageSize(s); setReportPage(1); }} />
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 3. Delivery Challans (DC) Report */}
       {selectedReport === 'dcs' && (
@@ -929,7 +1327,8 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                   <th className="py-3 px-4">DC No</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Customer Company</th>
-                  <th className="py-3 px-4">Order / PO Ref</th>
+                  <th className="py-3 px-4">Material & Qty</th>
+                  <th className="py-3 px-4">Customer DC(s)</th>
                   <th className="py-3 px-4">E-Way Bill</th>
                   <th className="py-3 px-4 text-center">Status</th>
                 </tr>
@@ -937,76 +1336,31 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               <tbody className="divide-y divide-slate-100">
                 {filteredDCs.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-slate-400">
+                    <td colSpan={7} className="py-10 text-center text-slate-400">
                       No delivery challans found.
                     </td>
                   </tr>
                 ) : (
-                  filteredDCs.map((dc) => (
-                    <tr key={dc.id} className="hover:bg-slate-50/60">
-                      <td className="py-3 px-4 font-mono font-bold text-slate-900">DC #{dc.dcNumber}</td>
-                      <td className="py-3 px-4 text-slate-600">{new Date(dc.dcDate).toLocaleDateString('en-IN')}</td>
-                      <td className="py-3 px-4 font-semibold text-slate-900">{dc.company?.name || '—'}</td>
-                      <td className="py-3 px-4 text-slate-600">{dc.yourOrderNo || '—'}</td>
-                      <td className="py-3 px-4 font-mono text-slate-600">{dc.ewayBillNumber || '—'}</td>
-                      <td className="py-3 px-4 text-center">
-                        <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                          dc.status === 'INVOICED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'
-                        }`}>
-                          {dc.status === 'INVOICED' ? 'Invoiced' : 'Pending Invoicing'}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* 4. Customer Raw Stock Report */}
-      {selectedReport === 'stock' && (
-        <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs text-slate-700">
-              <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                <tr>
-                  <th className="py-3 px-4">Date</th>
-                  <th className="py-3 px-4">Customer Company</th>
-                  <th className="py-3 px-4">Product / Material</th>
-                  <th className="py-3 px-4">Movement Type</th>
-                  <th className="py-3 px-4 text-right">Inward Qty</th>
-                  <th className="py-3 px-4 text-right">Consumed Qty</th>
-                  <th className="py-3 px-4 text-right">Balance Qty</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredStock.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-10 text-center text-slate-400">
-                      No stock movement entries found.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredStock.map((s) => {
-                    const match = (s.remarks || '').match(/(?:\[|\(|\s)(kg|nos|pcs|sets|meters|tonnes)(?:\]|\)|\s|$)/i);
-                    const uom = match ? ` ${match[1].toLowerCase()}` : '';
+                  paginate(filteredDCs).map((dc) => {
+                    const custDc = dc.allocations && dc.allocations.length > 0
+                      ? dc.allocations.map((a: any) => `${a.receipt?.customerDcNo} (${Number(a.allocatedQty)})`).join(', ')
+                      : (dc.customerDcRef || '—');
+                    const matQty = (dc.items || []).map((it: any) => `${it.description} (${it.quantity} ${it.uom})`).join(', ');
                     return (
-                      <tr key={s.id} className="hover:bg-slate-50/60">
-                        <td className="py-3 px-4 text-slate-600">{new Date(s.transactionDate || s.createdAt).toLocaleDateString('en-IN')}</td>
-                        <td className="py-3 px-4 font-semibold text-slate-900">{s.company?.name || '—'}</td>
-                        <td className="py-3 px-4">{s.material?.productName || 'Customer Raw Material'}</td>
-                        <td className="py-3 px-4">
-                          <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-medium border ${
-                            s.movementType === 'RECEIPT' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-700 border-slate-200'
+                      <tr key={dc.id} className="hover:bg-slate-50/60">
+                        <td className="py-3 px-4 font-mono font-bold text-slate-900">DC #{String(dc.dcNumber).padStart(3, '0')}</td>
+                        <td className="py-3 px-4 text-slate-600">{new Date(dc.dcDate).toLocaleDateString('en-IN')}</td>
+                        <td className="py-3 px-4 font-semibold text-slate-900">{dc.company?.name || '—'}</td>
+                        <td className="py-3 px-4 text-slate-700">{matQty || '—'}</td>
+                        <td className="py-3 px-4 font-mono text-indigo-700">{custDc}</td>
+                        <td className="py-3 px-4 font-mono text-slate-600">{dc.ewayBillNumber || '—'}</td>
+                        <td className="py-3 px-4 text-center">
+                          <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                            dc.status === 'INVOICED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'
                           }`}>
-                            {s.movementType}
+                            {dc.status === 'INVOICED' ? 'Invoiced' : 'Pending Invoicing'}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-emerald-700">{Number(s.quantityIn || 0) > 0 ? `+${s.quantityIn}${uom}` : '—'}</td>
-                        <td className="py-3 px-4 text-right font-mono text-rose-700">{Number(s.quantityOut || 0) > 0 ? `-${s.quantityOut}${uom}` : '—'}</td>
-                        <td className="py-3 px-4 text-right font-bold text-slate-900 font-mono">{s.balance}{uom}</td>
                       </tr>
                     );
                   })
@@ -1014,6 +1368,152 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               </tbody>
             </table>
           </div>
+          <TablePagination page={reportPage} pageSize={reportPageSize} totalItems={filteredDCs.length} onPageChange={setReportPage} onPageSizeChange={(s) => { setReportPageSize(s); setReportPage(1); }} />
+        </div>
+      )}
+
+      {/* 4. Customer Raw Stock Report */}
+      {selectedReport === 'stock' && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-slate-100 border border-slate-200/80 w-fit">
+            <button
+              type="button"
+              onClick={() => setStockReportMode('customer_dc')}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap ${
+                stockReportMode === 'customer_dc'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Customer DC Stock (Date Order)
+            </button>
+            <button
+              type="button"
+              onClick={() => setStockReportMode('ledger')}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap ${
+                stockReportMode === 'ledger'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Stock Movement Ledger
+            </button>
+          </div>
+
+          {stockReportMode === 'customer_dc' ? (
+            <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-700">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <tr>
+                      <th className="py-3 px-4">Receipt Date</th>
+                      <th className="py-3 px-4">Customer DC No</th>
+                      <th className="py-3 px-4">Customer Company</th>
+                      <th className="py-3 px-4">Material</th>
+                      <th className="py-3 px-4 text-right">Received Qty</th>
+                      <th className="py-3 px-4 text-right">Used Qty</th>
+                      <th className="py-3 px-4 text-right">Remaining Qty</th>
+                      <th className="py-3 px-4">Outward DCs</th>
+                      <th className="py-3 px-4 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredStockReceipts.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} className="py-10 text-center text-slate-400">
+                          No customer DC stock records found.
+                        </td>
+                      </tr>
+                    ) : (
+                      paginate(filteredStockReceipts).map((r) => {
+                        const rec = Number(r.quantity || 0);
+                        const used = Number(r.consumedQty || 0);
+                        const rem = Math.max(0, rec - used);
+                        const status = rem <= 0 ? 'Completed' : used > 0 ? 'In Progress' : 'Open';
+                        const linkedDcs = (r.allocations || [])
+                          .map((a: any) => `DC #${String(a.dc?.dcNumber || '').padStart(3, '0')} (${Number(a.allocatedQty)})`)
+                          .join(', ');
+                        return (
+                          <tr key={r.id} className="hover:bg-slate-50/60">
+                            <td className="py-3 px-4 text-slate-600 whitespace-nowrap">{new Date(r.receiptDate || r.createdAt).toLocaleDateString('en-IN')}</td>
+                            <td className="py-3 px-4 font-mono font-bold text-slate-900 whitespace-nowrap">{r.customerDcNo}</td>
+                            <td className="py-3 px-4 font-semibold text-slate-900">{r.company?.name || '—'}</td>
+                            <td className="py-3 px-4">{r.material?.productName || 'Raw Material'}</td>
+                            <td className="py-3 px-4 text-right font-mono text-slate-900">{rec} {r.uom || 'nos'}</td>
+                            <td className="py-3 px-4 text-right font-mono text-amber-700">{used} {r.uom || 'nos'}</td>
+                            <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">{rem} {r.uom || 'nos'}</td>
+                            <td className="py-3 px-4 font-mono text-[11px] text-slate-600">{linkedDcs || '—'}</td>
+                            <td className="py-3 px-4 text-center">
+                              <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                                status === 'Completed'
+                                  ? 'bg-slate-100 text-slate-600 border-slate-200'
+                                  : status === 'In Progress'
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              }`}>
+                                {status}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <TablePagination page={reportPage} pageSize={reportPageSize} totalItems={filteredStockReceipts.length} onPageChange={setReportPage} onPageSizeChange={(s) => { setReportPageSize(s); setReportPage(1); }} />
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-100 rounded-2xl shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs text-slate-700">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                    <tr>
+                      <th className="py-3 px-4">Date</th>
+                      <th className="py-3 px-4">Customer Company</th>
+                      <th className="py-3 px-4">Product / Material</th>
+                      <th className="py-3 px-4">Movement Type</th>
+                      <th className="py-3 px-4 text-right">Inward Qty</th>
+                      <th className="py-3 px-4 text-right">Consumed Qty</th>
+                      <th className="py-3 px-4 text-right">Balance Qty</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredStock.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="py-10 text-center text-slate-400">
+                          No stock movement entries found.
+                        </td>
+                      </tr>
+                    ) : (
+                      paginate(filteredStock).map((s) => {
+                        const match = (s.remarks || '').match(/(?:\[|\(|\s)(kg|nos|pcs|sets|meters|tonnes)(?:\]|\)|\s|$)/i);
+                        const uom = match ? ` ${match[1].toLowerCase()}` : '';
+                        return (
+                          <tr key={s.id} className="hover:bg-slate-50/60">
+                            <td className="py-3 px-4 text-slate-600">{new Date(s.transactionDate || s.createdAt).toLocaleDateString('en-IN')}</td>
+                            <td className="py-3 px-4 font-semibold text-slate-900">{s.company?.name || '—'}</td>
+                            <td className="py-3 px-4">{s.material?.productName || 'Customer Raw Material'}</td>
+                            <td className="py-3 px-4">
+                              <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-medium border ${
+                                s.movementType === 'RECEIPT' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-700 border-slate-200'
+                              }`}>
+                                {s.movementType}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono text-emerald-700">{Number(s.quantityIn || 0) > 0 ? `+${s.quantityIn}${uom}` : '—'}</td>
+                            <td className="py-3 px-4 text-right font-mono text-rose-700">{Number(s.quantityOut || 0) > 0 ? `-${s.quantityOut}${uom}` : '—'}</td>
+                            <td className="py-3 px-4 text-right font-bold text-slate-900 font-mono">{s.balance}{uom}</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <TablePagination page={reportPage} pageSize={reportPageSize} totalItems={filteredStock.length} onPageChange={setReportPage} onPageSizeChange={(s) => { setReportPageSize(s); setReportPage(1); }} />
+            </div>
+          )}
         </div>
       )}
 
@@ -1041,7 +1541,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                     </td>
                   </tr>
                 ) : (
-                  filteredPurchases.map((p) => (
+                  paginate(filteredPurchases).map((p) => (
                     <tr key={p.id} className="hover:bg-slate-50/60">
                       <td className="py-3 px-4 text-slate-600">{new Date(p.purchaseDate || p.createdAt).toLocaleDateString('en-IN')}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900">{p.itemName}</td>
@@ -1063,6 +1563,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               </tfoot>
             </table>
           </div>
+          <TablePagination page={reportPage} pageSize={reportPageSize} totalItems={filteredPurchases.length} onPageChange={setReportPage} onPageSizeChange={(s) => { setReportPageSize(s); setReportPage(1); }} />
         </div>
       )}
 
@@ -1089,7 +1590,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                     </td>
                   </tr>
                 ) : (
-                  filteredExpenses.map((e) => (
+                  paginate(filteredExpenses).map((e) => (
                     <tr key={e.id} className="hover:bg-slate-50/60">
                       <td className="py-3 px-4 text-slate-600">{new Date(e.expenseDate || e.createdAt).toLocaleDateString('en-IN')}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900">{e.category}</td>
@@ -1109,6 +1610,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               </tfoot>
             </table>
           </div>
+          <TablePagination page={reportPage} pageSize={reportPageSize} totalItems={filteredExpenses.length} onPageChange={setReportPage} onPageSizeChange={(s) => { setReportPageSize(s); setReportPage(1); }} />
         </div>
       )}
 
@@ -1136,7 +1638,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                     </td>
                   </tr>
                 ) : (
-                  filteredProduction.map((log) => (
+                  paginate(filteredProduction).map((log) => (
                     <tr key={log.id} className="hover:bg-slate-50/60">
                       <td className="py-3 px-4 text-slate-600">{new Date(log.workDate).toLocaleDateString('en-IN')}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900">{log.worker?.user?.fullName || 'Worker'}</td>
@@ -1165,6 +1667,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               </tfoot>
             </table>
           </div>
+          <TablePagination page={reportPage} pageSize={reportPageSize} totalItems={filteredProduction.length} onPageChange={setReportPage} onPageSizeChange={(s) => { setReportPageSize(s); setReportPage(1); }} />
         </div>
       )}
 
@@ -1194,7 +1697,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                     </td>
                   </tr>
                 ) : (
-                  filteredSalaries.map((sal) => (
+                  paginate(filteredSalaries).map((sal) => (
                     <tr key={sal.id} className="hover:bg-slate-50/60">
                       <td className="py-3 px-4 font-mono font-bold text-slate-900">{sal.monthYear}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900">{sal.worker?.user?.fullName || 'Worker'}</td>
@@ -1224,6 +1727,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               </tfoot>
             </table>
           </div>
+          <TablePagination page={reportPage} pageSize={reportPageSize} totalItems={filteredSalaries.length} onPageChange={setReportPage} onPageSizeChange={(s) => { setReportPageSize(s); setReportPage(1); }} />
         </div>
       )}
 

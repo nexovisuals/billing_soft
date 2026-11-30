@@ -42,7 +42,7 @@ export async function login(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    // Generate JWT token (valid for 7 days)
+    // Generate JWT token (valid for 30 days)
     const tokenPayload = {
       id: user.id,
       username: user.username,
@@ -50,14 +50,14 @@ export async function login(req: Request, res: Response): Promise<void> {
       role: user.role,
     };
 
-    const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: '7d' });
+    const token = jwt.sign(tokenPayload, JWT_SECRET, { expiresIn: '30d' });
 
     // Set secure HTTP-only cookie
     res.cookie('token', token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
     });
 
     res.status(200).json({

@@ -23,6 +23,7 @@ import InvoicePrintView, { InvoiceData } from './InvoicePrintView';
 import SlideOverDrawer from './common/SlideOverDrawer';
 import CustomSelect from './common/CustomSelect';
 import CustomDatePicker from './common/CustomDatePicker';
+import TablePagination, { usePagination } from './common/TablePagination';
 
 interface PendingDCItem {
   id: string;
@@ -49,6 +50,18 @@ interface PendingDC {
   dcDate: string;
   yourOrderNo?: string | null;
   yourOrderDate?: string | null;
+  customerDcRef?: string | null;
+  allocations?: Array<{
+    id: string;
+    allocatedQty: string | number;
+    receipt: {
+      id: string;
+      customerDcNo: string;
+      receiptDate: string;
+      quantity: string | number;
+      consumedQty: string | number;
+    };
+  }>;
   items: PendingDCItem[];
 }
 
@@ -503,6 +516,8 @@ export default function InvoiceManager({ session }: InvoiceManagerProps) {
     return matchesSearch && matchesStatus;
   });
 
+  const invoicesPagination = usePagination(filteredInvoices, 10);
+
   return (
     <div className="space-y-6">
       {/* Toast Notification */}
@@ -671,7 +686,7 @@ export default function InvoiceManager({ session }: InvoiceManagerProps) {
                 <th className="py-3.5 px-4 whitespace-nowrap text-left">Invoice No.</th>
                 <th className="py-3.5 px-4 whitespace-nowrap text-left">Date</th>
                 <th className="py-3.5 px-4 whitespace-nowrap text-left">Customer Company</th>
-                <th className="py-3.5 px-4 whitespace-nowrap text-left">Delivery Challan Ref</th>
+                <th className="py-3.5 px-4 whitespace-nowrap text-left">Your DC / Customer DC</th>
                 <th className="py-3.5 px-4 text-left whitespace-nowrap">Taxable Value</th>
                 <th className="py-3.5 px-4 text-left whitespace-nowrap">Grand Total (₹)</th>
                 <th className="py-3.5 px-4 text-left whitespace-nowrap">Status</th>
@@ -693,7 +708,7 @@ export default function InvoiceManager({ session }: InvoiceManagerProps) {
                   </td>
                 </tr>
               ) : (
-                filteredInvoices.map(inv => (
+                invoicesPagination.paginatedItems.map(inv => (
                   <tr key={inv.id} className="hover:bg-slate-50/60 transition-colors">
                     <td className="py-3 px-4 font-semibold text-slate-950 whitespace-nowrap">
                       {inv.invoiceNumber}
@@ -711,8 +726,15 @@ export default function InvoiceManager({ session }: InvoiceManagerProps) {
                         GSTIN: {inv.company.gstin || 'Unregistered'}
                       </div>
                     </td>
-                    <td className="py-3 px-4 max-w-xs truncate text-[11px] text-slate-600 font-mono whitespace-nowrap" title={inv.dispatchChallanRef || ''}>
-                      {inv.dispatchChallanRef || 'Direct Invoicing'}
+                    <td className="py-3 px-4 max-w-xs text-[11px] text-slate-700 whitespace-nowrap" title={`${inv.dispatchChallanRef || ''} ${inv.customerDcRef ? '| Customer DC: ' + inv.customerDcRef : ''}`}>
+                      <div className="font-mono font-medium text-slate-900 truncate">
+                        {inv.dispatchChallanRef || 'Direct Invoicing'}
+                      </div>
+                      {inv.customerDcRef && (
+                        <div className="text-[10px] text-indigo-700 font-mono truncate mt-0.5">
+                          Cust DC: {inv.customerDcRef}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-left font-medium text-slate-800 whitespace-nowrap">
                       ₹{parseFloat(inv.taxableValue.toString()).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
@@ -789,6 +811,13 @@ export default function InvoiceManager({ session }: InvoiceManagerProps) {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={invoicesPagination.page}
+          pageSize={invoicesPagination.pageSize}
+          totalItems={invoicesPagination.totalItems}
+          onPageChange={invoicesPagination.setPage}
+          onPageSizeChange={invoicesPagination.setPageSize}
+        />
       </div>
 
       {/* Multi-Month Consolidated Invoice Generator Slide-Over Drawer */}
@@ -932,11 +961,20 @@ export default function InvoiceManager({ session }: InvoiceManagerProps) {
                                       className="rounded text-slate-900 focus:ring-0 cursor-pointer"
                                     />
                                     <div>
-                                      <div className="font-semibold text-xs flex items-center gap-2">
-                                        <span>DC #{dc.dcNumber}</span>
+                                      <div className="font-semibold text-xs flex items-center gap-2 flex-wrap">
+                                        <span>DC #{String(dc.dcNumber).padStart(3, '0')}</span>
                                         <span className={`text-[10px] font-normal px-2 py-0.5 rounded-full ${isSelected ? 'bg-slate-200 text-slate-700' : 'bg-slate-100 text-slate-600'}`}>
                                           {new Date(dc.dcDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                                         </span>
+                                        {(dc.allocations && dc.allocations.length > 0) ? (
+                                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                            Cust DC: {dc.allocations.map(a => `${a.receipt.customerDcNo} (${parseFloat(a.allocatedQty.toString())})`).join(', ')}
+                                          </span>
+                                        ) : dc.customerDcRef ? (
+                                          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                            Cust DC: {dc.customerDcRef}
+                                          </span>
+                                        ) : null}
                                       </div>
                                       <div className="text-[11px] text-slate-500 mt-0.5">
                                         {dc.items.map(it => `${it.description} (${it.quantity} ${it.uom})`).join(', ')}
@@ -956,12 +994,62 @@ export default function InvoiceManager({ session }: InvoiceManagerProps) {
                             })}
                           </div>
                         )}
+                        {selectedDcIds.length > 0 && (() => {
+                          const chosen = pendingDCs.filter(d => selectedDcIds.includes(d.id));
+                          const yourDcList = chosen.map(d => `DC #${String(d.dcNumber).padStart(3, '0')}`).join(', ');
+                          const custDcSet = new Set<string>();
+                          chosen.forEach(d => {
+                            if (d.allocations && d.allocations.length > 0) {
+                              d.allocations.forEach(a => custDcSet.add(a.receipt.customerDcNo));
+                            } else if (d.customerDcRef) {
+                              d.customerDcRef.split(',').map(s => s.trim()).filter(Boolean).forEach(s => custDcSet.add(s));
+                            }
+                          });
+                          const custDcList = Array.from(custDcSet).join(', ');
+                          return (
+                            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                              <div>
+                                <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider block">Selected Your DC(s)</span>
+                                <span className="font-mono font-semibold text-slate-900">{yourDcList}</span>
+                              </div>
+                              <div>
+                                <span className="text-[10px] font-semibold text-indigo-600 uppercase tracking-wider block">Linked Customer DC(s)</span>
+                                <span className="font-mono font-semibold text-indigo-900">{custDcList || '—'}</span>
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>
                 ) : (
                   /* Step 2: Rates & Tax Review */
                   <form onSubmit={handleSubmitInvoice} className="space-y-5">
+                    {(() => {
+                      const chosen = pendingDCs.filter(d => selectedDcIds.includes(d.id));
+                      const yourDcList = chosen.map(d => `DC #${String(d.dcNumber).padStart(3, '0')}`).join(', ');
+                      const custDcSet = new Set<string>();
+                      chosen.forEach(d => {
+                        if (d.allocations && d.allocations.length > 0) {
+                          d.allocations.forEach(a => custDcSet.add(a.receipt.customerDcNo));
+                        } else if (d.customerDcRef) {
+                          d.customerDcRef.split(',').map(s => s.trim()).filter(Boolean).forEach(s => custDcSet.add(s));
+                        }
+                      });
+                      const custDcList = Array.from(custDcSet).join(', ');
+                      return (
+                        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          <div>
+                            <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider block">Your DC Ref</span>
+                            <span className="font-mono font-semibold text-slate-900">{yourDcList || '—'}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-semibold text-indigo-600 uppercase tracking-wider block">Customer DC Ref</span>
+                            <span className="font-mono font-semibold text-indigo-900">{custDcList || '—'}</span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                     {/* Invoice Metadata Header Row */}
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                       <div>

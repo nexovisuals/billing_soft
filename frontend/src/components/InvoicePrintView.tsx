@@ -20,6 +20,7 @@ export interface InvoiceData {
   buyersOrderNo?: string | null;
   buyersOrderDate?: string | null;
   dispatchChallanRef?: string | null;
+  customerDcRef?: string | null;
   taxableValue: string | number;
   cgstRate: string | number;
   cgstAmount: string | number;
@@ -197,11 +198,19 @@ export default function InvoicePrintView({
                 </div>
               </div>
 
-              <div className="p-2">
-                <span className="text-[10px] uppercase text-slate-500 font-medium block">Despatch Document / SVT DC Ref.</span>
-                <span className="font-semibold text-slate-900 text-[11px]">
-                  {invoice.dispatchChallanRef || 'Direct Workshop Invoicing'}
-                </span>
+              <div className="grid grid-cols-2 p-2 gap-2">
+                <div>
+                  <span className="text-[10px] uppercase text-slate-500 font-medium block">Your DC Ref.</span>
+                  <span className="font-semibold text-slate-900 text-[11px]">
+                    {invoice.dispatchChallanRef || 'Direct Workshop Invoicing'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase text-slate-500 font-medium block">Customer DC Ref.</span>
+                  <span className="font-semibold text-slate-900 text-[11px]">
+                    {invoice.customerDcRef || '—'}
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 p-2">

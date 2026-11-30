@@ -16,14 +16,19 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types';
 import SlideOverDrawer from './common/SlideOverDrawer';
+import CustomSelect from './common/CustomSelect';
 import CustomUnitSelect, { saveCustomUnit } from './common/CustomUnitSelect';
+import TablePagination, { usePagination } from './common/TablePagination';
 
 interface Material {
   id: string;
   productName: string;
+  productNumber?: string | null;
   drawingNumber?: string | null;
   partNumber?: string | null;
   description?: string | null;
+  companyId?: string | null;
+  company?: { id: string; name: string } | null;
   rate: string | number;
   uom: string;
   hsnSacCode: string;
@@ -42,6 +47,7 @@ interface MaterialManagerProps {
 
 export default function MaterialManager({ session }: MaterialManagerProps) {
   const [materials, setMaterials] = useState<Material[]>([]);
+  const [companies, setCompanies] = useState<Array<{ id: string; name: string }>>([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [loading, setLoading] = useState(false);
@@ -51,9 +57,11 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
   // Form State
   const [formData, setFormData] = useState<{
     productName: string;
+    productNumber: string;
     drawingNumber: string;
     partNumber: string;
     description: string;
+    companyId: string;
     rate: number | '';
     uom: string;
     hsnSacCode: string;
@@ -61,9 +69,11 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
     isActive: boolean;
   }>({
     productName: '',
+    productNumber: '',
     drawingNumber: '',
     partNumber: '',
     description: '',
+    companyId: '',
     rate: '',
     uom: '',
     hsnSacCode: '',
@@ -76,12 +86,21 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
   const fetchMaterials = async () => {
     try {
       setLoading(true);
-      const res = await fetch(`${API_BASE_URL}/api/materials`, {
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
-      const data = await res.json();
-      if (res.ok && data.materials) {
+      const [matRes, compRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/api/materials`, {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }),
+        fetch(`${API_BASE_URL}/api/companies`, {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }),
+      ]);
+      const data = await matRes.json();
+      if (matRes.ok && data.materials) {
         setMaterials(data.materials);
+      }
+      if (compRes.ok) {
+        const compData = await compRes.json();
+        setCompanies(compData.companies || []);
       }
     } catch (err) {
       console.error('Failed to fetch materials:', err);
@@ -98,9 +117,11 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
     setEditingMaterial(null);
     setFormData({
       productName: '',
+      productNumber: '',
       drawingNumber: '',
       partNumber: '',
       description: '',
+      companyId: '',
       rate: '',
       uom: '',
       hsnSacCode: '',
@@ -115,9 +136,11 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
     setEditingMaterial(material);
     setFormData({
       productName: material.productName,
+      productNumber: material.productNumber || '',
       drawingNumber: material.drawingNumber || '',
       partNumber: material.partNumber || '',
       description: material.description || '',
+      companyId: material.companyId || '',
       rate: material.rate !== undefined && material.rate !== null && material.rate !== '' ? Number(material.rate) : '',
       uom: material.uom || '',
       hsnSacCode: material.hsnSacCode || '',
@@ -158,6 +181,7 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
         },
         body: JSON.stringify({
           ...formData,
+          companyId: formData.companyId || null,
           rate: formData.rate === '' ? 0 : Number(formData.rate),
           gstRate: formData.gstRate === '' ? 18.0 : Number(formData.gstRate),
         }),
@@ -232,6 +256,8 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
     return matchesSearch;
   });
 
+  const materialsPagination = usePagination(filteredMaterials, 10);
+
   return (
     <div className="space-y-6">
       {/* Toast Notification */}
@@ -265,9 +291,9 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
       {/* Header & Action Controls */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-2">
         <div>
-          <h2 className="text-base font-semibold text-slate-900 tracking-tight">Products & Machining Parts</h2>
+          <h2 className="text-base font-semibold text-slate-900 tracking-tight">Materials</h2>
           <p className="text-xs text-slate-500 font-normal">
-            Component catalog with drawing numbers, default rates, and GST SAC 998898 pre-sets
+            Manage material names, product & drawing numbers, HSN/SAC, company mapping, and pricing
           </p>
         </div>
 
@@ -276,7 +302,7 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
           className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white border border-slate-300 text-slate-900 text-xs font-semibold hover:bg-slate-50 hover:border-slate-400 active:scale-[0.99] transition-all shadow-2xs whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4 shrink-0" />
-          <span>Add Product</span>
+          <span>Add Material</span>
         </button>
       </div>
 
@@ -316,10 +342,12 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
           <table className="w-full min-w-[700px] text-left text-xs">
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50/60 text-slate-400 font-medium">
-                <th className="py-3.5 px-6 font-medium whitespace-nowrap text-left">PRODUCT NAME</th>
+                <th className="py-3.5 px-6 font-medium whitespace-nowrap text-left">MATERIAL NAME</th>
+                <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">PRODUCT NUMBER</th>
                 <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">DRAWING NUMBER</th>
-                <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">RATE</th>
-                <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">TAX DETAILS</th>
+                <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">COMPANY</th>
+                <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">PRICE</th>
+                <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">HSN / SAC</th>
                 <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">STATUS</th>
                 <th className="py-3.5 px-6 text-left font-medium whitespace-nowrap">ACTIONS</th>
               </tr>
@@ -327,18 +355,18 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
             <tbody className="divide-y divide-slate-100">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-400 whitespace-nowrap">
-                    Loading components catalog...
+                  <td colSpan={8} className="py-12 text-center text-slate-400 whitespace-nowrap">
+                    Loading materials...
                   </td>
                 </tr>
               ) : filteredMaterials.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-400 whitespace-nowrap">
-                    No components match your search.
+                  <td colSpan={8} className="py-12 text-center text-slate-400 whitespace-nowrap">
+                    No materials match your search.
                   </td>
                 </tr>
               ) : (
-                filteredMaterials.map((mat) => (
+                materialsPagination.paginatedItems.map((mat) => (
                   <tr key={mat.id} className="hover:bg-slate-50/60 transition-colors">
                     {/* Name & Part Number */}
                     <td className="py-4 px-6 whitespace-nowrap">
@@ -358,6 +386,11 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
                       </div>
                     </td>
 
+                    {/* Product Number */}
+                    <td className="py-4 px-4 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                      {mat.productNumber || '—'}
+                    </td>
+
                     {/* Drawing Number */}
                     <td className="py-4 px-4 font-medium text-slate-700 whitespace-nowrap">
                       {mat.drawingNumber ? (
@@ -370,6 +403,11 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
                       )}
                     </td>
 
+                    {/* Company Name */}
+                    <td className="py-4 px-4 font-medium text-slate-700 whitespace-nowrap">
+                      {mat.company?.name || '—'}
+                    </td>
+
                     {/* Rate & UOM */}
                     <td className="py-4 px-4 whitespace-nowrap">
                       <div className="font-semibold text-slate-900 text-xs">
@@ -378,14 +416,11 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
                       <div className="text-[10px] text-slate-400 uppercase font-medium">per {mat.uom}</div>
                     </td>
 
-                    {/* SAC & GST */}
+                    {/* SAC */}
                     <td className="py-4 px-4 text-slate-600 whitespace-nowrap">
-                      <div className="flex items-center gap-1 text-[11px]">
-                        <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">
-                          SAC {mat.hsnSacCode}
-                        </span>
-                        <span className="text-emerald-700 font-medium">@{mat.gstRate}% GST</span>
-                      </div>
+                      <span className="font-mono text-[11px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">
+                        {mat.hsnSacCode}
+                      </span>
                     </td>
 
                     {/* Status Badge */}
@@ -443,10 +478,13 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
           </table>
         </div>
 
-        <div className="p-4 border-t border-slate-100 bg-slate-50/40 flex items-center justify-between text-xs text-slate-500">
-          <span>Total {filteredMaterials.length} components listed</span>
-          <span className="font-medium text-slate-700">Pre-configured SAC 998898 (CNC Job Work)</span>
-        </div>
+        <TablePagination
+          page={materialsPagination.page}
+          pageSize={materialsPagination.pageSize}
+          totalItems={materialsPagination.totalItems}
+          onPageChange={materialsPagination.setPage}
+          onPageSizeChange={materialsPagination.setPageSize}
+        />
       </div>
 
       {/* ──────────────────────────────────────────────────────────── */}
@@ -455,8 +493,8 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
       <SlideOverDrawer
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editingMaterial ? 'Edit Product' : 'Add New Product'}
-        subtitle="Pre-fills default rates, drawing numbers, and SAC for Invoices and DCs"
+        title={editingMaterial ? 'Edit Material' : 'Add New Material'}
+        subtitle="Add material details, product & drawing numbers, HSN/SAC, company, and price"
         footer={
           <>
             <button
@@ -471,7 +509,7 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
               form="material-form"
               className="px-5 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-900 text-xs font-semibold hover:bg-slate-50 hover:border-slate-400 active:scale-95 transition-all shadow-2xs whitespace-nowrap"
             >
-              {editingMaterial ? 'Save Changes' : 'Add Product'}
+              {editingMaterial ? 'Save Changes' : 'Add Material'}
             </button>
           </>
         }
@@ -484,16 +522,29 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
         )}
 
         <form id="material-form" onSubmit={handleFormSubmit} className="space-y-4">
-          {/* Product Name */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-semibold text-slate-700">Product Name *</label>
-            <input
-              type="text"
-              required
-              value={formData.productName}
-              onChange={(e) => setFormData({ ...formData, productName: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 outline-none focus:border-slate-300 font-normal"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Material Name */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700">Material Name *</label>
+              <input
+                type="text"
+                required
+                value={formData.productName}
+                onChange={(e) => setFormData({ ...formData, productName: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 outline-none focus:border-slate-300 font-normal"
+              />
+            </div>
+
+            {/* Product Number */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700">Product Number</label>
+              <input
+                type="text"
+                value={formData.productNumber}
+                onChange={(e) => setFormData({ ...formData, productNumber: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-mono font-normal outline-none focus:border-slate-300"
+              />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -520,10 +571,24 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
             </div>
           </div>
 
+          {/* Company Name */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700">Company Name</label>
+            <CustomSelect
+              value={formData.companyId}
+              onChange={(val) => setFormData({ ...formData, companyId: val })}
+              options={[
+                { value: '', label: '-- Select Company (Optional) --' },
+                ...companies.map((c) => ({ value: c.id, label: c.name })),
+              ]}
+              placeholder="-- Select Company (Optional) --"
+            />
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Default Rate */}
+            {/* Price */}
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">Machining Rate (₹) *</label>
+              <label className="text-xs font-semibold text-slate-700">Price (₹) *</label>
               <input
                 type="number"
                 step="0.01"
@@ -546,31 +611,16 @@ export default function MaterialManager({ session }: MaterialManagerProps) {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* HSN/SAC */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">HSN or SAC Code *</label>
-              <input
-                type="text"
-                required
-                value={formData.hsnSacCode}
-                onChange={(e) => setFormData({ ...formData, hsnSacCode: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-mono font-normal outline-none focus:border-slate-300"
-              />
-            </div>
-
-            {/* GST Rate */}
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">GST Rate (%) *</label>
-              <input
-                type="number"
-                step="0.5"
-                required
-                value={formData.gstRate}
-                onChange={(e) => setFormData({ ...formData, gstRate: e.target.value === '' ? '' : parseFloat(e.target.value) || 0 })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-normal outline-none focus:border-slate-300"
-              />
-            </div>
+          {/* HSN/SAC */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700">HSN / SAC *</label>
+            <input
+              type="text"
+              required
+              value={formData.hsnSacCode}
+              onChange={(e) => setFormData({ ...formData, hsnSacCode: e.target.value })}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-mono font-normal outline-none focus:border-slate-300"
+            />
           </div>
 
           {/* Description */}

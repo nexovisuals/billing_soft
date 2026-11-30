@@ -67,12 +67,12 @@ const navGroups: NavGroup[] = [
   },
   {
     id: 'inventory_group',
-    label: 'Customers & Stock',
+    label: 'Inventory',
     icon: Boxes,
     subItems: [
       { id: 'companies', label: 'Companies', icon: Building2 },
-      { id: 'stock', label: 'Raw Stock', icon: Layers },
-      { id: 'materials', label: 'Products', icon: Cpu },
+      { id: 'materials', label: 'Materials', icon: Cpu },
+      { id: 'stock', label: 'Stock', icon: Layers },
     ],
   },
   {
@@ -80,9 +80,9 @@ const navGroups: NavGroup[] = [
     label: 'Billing',
     icon: Receipt,
     subItems: [
-      { id: 'dcs', label: 'Delivery Challans', icon: Truck },
+      { id: 'dcs', label: 'Challans', icon: Truck },
       { id: 'invoices', label: 'Invoices', icon: Receipt },
-      { id: 'payments', label: 'Customer Payments', icon: CreditCard },
+      { id: 'payments', label: 'Payments', icon: CreditCard },
     ],
   },
   {
@@ -91,17 +91,17 @@ const navGroups: NavGroup[] = [
     icon: ShoppingBag,
     subItems: [
       { id: 'purchases', label: 'Purchases', icon: ShoppingBag },
-      { id: 'expenses', label: 'Other Expenses', icon: Zap },
+      { id: 'expenses', label: 'Other', icon: Zap },
     ],
   },
   {
     id: 'operations_group',
-    label: 'Workers & Operations',
+    label: 'Operations',
     icon: Users,
     subItems: [
       { id: 'workers', label: 'Workers', icon: Users },
-      { id: 'production', label: 'Daily Work', icon: Layers },
-      { id: 'attendance', label: 'Attendance & Salary', icon: Clock },
+      { id: 'production', label: 'Production', icon: Layers },
+      { id: 'attendance', label: 'Salary', icon: Clock },
     ],
   },
   {
@@ -130,6 +130,7 @@ const navGroups: NavGroup[] = [
 
 export default function App() {
   const [session, setSession] = useState<UserSession | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   // All dropdowns closed by default
@@ -152,16 +153,58 @@ export default function App() {
     }
   };
 
-  // Restore session from localStorage on startup
+  // Helper to check if a JWT token is expired
+  const isTokenExpired = (token?: string): boolean => {
+    if (!token) return true;
+    try {
+      const parts = token.split('.');
+      if (parts.length !== 3) return true;
+      const payload = JSON.parse(atob(parts[1]));
+      if (!payload.exp) return false;
+      return Date.now() >= payload.exp * 1000;
+    } catch {
+      return true;
+    }
+  };
+
+  // Restore session from localStorage on startup with expiration check
   useEffect(() => {
     const saved = localStorage.getItem('svt_session');
     if (saved) {
       try {
-        setSession(JSON.parse(saved));
+        const parsed = JSON.parse(saved);
+        if (isTokenExpired(parsed.token)) {
+          localStorage.removeItem('svt_session');
+          setSession(null);
+          setSessionNotice('Your previous session has expired. Please sign in to continue.');
+        } else {
+          setSession(parsed);
+        }
       } catch (e) {
         localStorage.removeItem('svt_session');
       }
     }
+  }, []);
+
+  // Global 401 Unauthorized interceptor: automatically redirects to login if token expires while in app
+  useEffect(() => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await originalFetch(...args);
+      if (res.status === 401) {
+        const url = typeof args[0] === 'string' ? args[0] : (args[0] as Request)?.url || '';
+        // Ignore login endpoint failures
+        if (!url.includes('/api/auth/login')) {
+          localStorage.removeItem('svt_session');
+          setSession(null);
+          setSessionNotice('Your login session expired. Please sign in again.');
+        }
+      }
+      return res;
+    };
+    return () => {
+      window.fetch = originalFetch;
+    };
   }, []);
 
   // Approvals count for sidebar badge
@@ -226,7 +269,15 @@ export default function App() {
 
   // If not logged in, show clean Login screen
   if (!session) {
-    return <LoginView onLoginSuccess={(userSession) => setSession(userSession)} />;
+    return (
+      <LoginView
+        notice={sessionNotice}
+        onLoginSuccess={(userSession) => {
+          setSessionNotice(null);
+          setSession(userSession);
+        }}
+      />
+    );
   }
 
   // If logged in as WORKER, show dedicated mobile-first worker portal

@@ -6,7 +6,7 @@ import { AuthRequest } from '../middleware/auth.middleware.js';
 const companySchema = z.object({
   name: z.string().min(2, 'Company name is required and must be at least 2 characters'),
   address: z.string().min(5, 'Registered company address is required'),
-  gstin: z.string().optional().nullable(),
+  gstin: z.string().min(1, 'GSTIN is required for tax invoicing and compliance'),
   contactPerson: z.string().optional().nullable(),
   phoneNumber: z.string().optional().nullable(),
   emailAddress: z.string().email('Invalid email address').optional().nullable().or(z.literal('')),

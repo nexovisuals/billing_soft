@@ -19,9 +19,11 @@ import SlideOverDrawer from './common/SlideOverDrawer';
 import CustomSelect from './common/CustomSelect';
 import CustomUnitSelect, { saveCustomUnit } from './common/CustomUnitSelect';
 import CustomDatePicker from './common/CustomDatePicker';
+import TablePagination, { usePagination } from './common/TablePagination';
 
 interface DeliveryChallan extends DeliveryChallanData {
   companyId?: string;
+  customerDcRef?: string | null;
   status: 'PENDING_INVOICING' | 'INVOICED' | 'CANCELLED';
   materialValue?: string | number | null;
   invoice?: {
@@ -34,9 +36,24 @@ interface DeliveryChallan extends DeliveryChallanData {
 interface MaterialOption {
   id: string;
   productName: string;
+  productNumber?: string | null;
   drawingNumber?: string | null;
   partNumber?: string | null;
+  companyId?: string | null;
   uom: string;
+}
+
+interface CustomerDCReceipt {
+  id: string;
+  receiptDate: string;
+  customerDcNo?: string | null;
+  challanNumber?: string | null;
+  materialName?: string;
+  material?: { productName: string } | null;
+  quantity: string | number;
+  consumedQty?: string | number;
+  uom: string;
+  company: { id: string; name: string };
 }
 
 interface DeliveryChallanManagerProps {
@@ -44,7 +61,10 @@ interface DeliveryChallanManagerProps {
 }
 
 export default function DeliveryChallanManager({ session }: DeliveryChallanManagerProps) {
+  const [dcSubTab, setDcSubTab] = useState<'outward' | 'customer_dcs'>('outward');
   const [dcs, setDcs] = useState<DeliveryChallan[]>([]);
+  const [allCustomerDCs, setAllCustomerDCs] = useState<CustomerDCReceipt[]>([]);
+  const [companyCustomerDCs, setCompanyCustomerDCs] = useState<CustomerDCReceipt[]>([]);
   const [companies, setCompanies] = useState<Array<{ id: string; name: string; address: string; gstin?: string | null }>>([]);
   const [materials, setMaterials] = useState<MaterialOption[]>([]);
   const [nextDcNumber, setNextDcNumber] = useState<number | null>(null);
@@ -76,7 +96,7 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
         description: '',
         drawingNumber: '',
         partNumber: '',
-        quantity: 1,
+        quantity: '' as number | string,
         uom: '',
         remarks: '',
       },
@@ -91,12 +111,21 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
   const fetchDcs = async () => {
     try {
       setLoading(true);
-      const res = await fetch(`${API_BASE_URL}/api/dcs`, {
-        headers: { Authorization: `Bearer ${session.token}` },
-      });
-      const data = await res.json();
-      if (res.ok && data.dcs) {
+      const [dcRes, custDcRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/api/dcs`, {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }),
+        fetch(`${API_BASE_URL}/api/stock/receipts?order=asc`, {
+          headers: { Authorization: `Bearer ${session.token}` },
+        }),
+      ]);
+      const data = await dcRes.json();
+      if (dcRes.ok && data.dcs) {
         setDcs(data.dcs);
+      }
+      if (custDcRes.ok) {
+        const custData = await custDcRes.json();
+        setAllCustomerDCs(custData.receipts || []);
       }
     } catch (err) {
       console.error('Failed to fetch DCs:', err);
@@ -138,9 +167,51 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
     }
   };
 
+  const handleCompanySelectInDC = async (companyId: string) => {
+    const companyMaterials = materials.filter((m) => m.companyId === companyId);
+    const autoMat = companyMaterials.length > 0 ? companyMaterials[0] : null;
+
+    setFormData((prev) => ({
+      ...prev,
+      companyId,
+      items: prev.items.map((it, idx) =>
+        idx === 0 && autoMat
+          ? {
+              ...it,
+              materialId: autoMat.id,
+              description: `${autoMat.productName}${autoMat.partNumber ? ` - Part No: ${autoMat.partNumber}` : ''}`,
+              drawingNumber: autoMat.drawingNumber || '',
+              partNumber: autoMat.partNumber || '',
+              uom: autoMat.uom || 'nos',
+            }
+          : idx === 0
+          ? { ...it, materialId: '', description: '', drawingNumber: '', partNumber: '' }
+          : it
+      ),
+    }));
+
+    if (!companyId) {
+      setCompanyCustomerDCs([]);
+      return;
+    }
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/stock/receipts?companyId=${companyId}&order=asc`, {
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setCompanyCustomerDCs(data.receipts || []);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   const openCreateModal = () => {
     fetchMetadata();
     setEditingDc(null);
+    setCompanyCustomerDCs([]);
     setFormData({
       companyId: '',
       dcDate: new Date().toISOString().split('T')[0],
@@ -154,7 +225,7 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
           description: '',
           drawingNumber: '',
           partNumber: '',
-          quantity: 1,
+          quantity: '',
           uom: '',
           remarks: '',
         },
@@ -190,7 +261,7 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
           description: '',
           drawingNumber: '',
           partNumber: '',
-          quantity: 1,
+          quantity: '',
           uom: '',
           remarks: '',
         },
@@ -235,7 +306,7 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
           description: '',
           drawingNumber: '',
           partNumber: '',
-          quantity: 1,
+          quantity: '',
           uom: '',
           remarks: '',
         },
@@ -351,6 +422,9 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
     return matchesSearch && dc.status === statusFilter;
   });
 
+  const dcsPagination = usePagination(filteredDcs, 10);
+  const customerDcsPagination = usePagination(allCustomerDCs, 10);
+
   const selectedCompany = companies.find((c) => c.id === formData.companyId);
 
   const pendingDcsCount = dcs.filter((d) => d.status === 'PENDING_INVOICING').length;
@@ -445,6 +519,120 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
         </div>
       </div>
 
+      {/* Sub-Tab Toggle: Outward DCs vs Customer DC Stock (Date Order) */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-slate-100 border border-slate-200/80">
+          <button
+            type="button"
+            onClick={() => setDcSubTab('outward')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap ${
+              dcSubTab === 'outward'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Outward DCs
+          </button>
+          <button
+            type="button"
+            onClick={() => setDcSubTab('customer_dcs')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition-all whitespace-nowrap ${
+              dcSubTab === 'customer_dcs'
+                ? 'bg-white text-slate-900 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Customer DC Stock (Date Order)
+          </button>
+        </div>
+      </div>
+
+      {dcSubTab === 'customer_dcs' ? (
+        <div className="rounded-2xl sm:rounded-3xl border border-slate-200 bg-white shadow-subtle overflow-hidden w-full max-w-full">
+          <div className="overflow-x-auto w-full">
+            <table className="w-full text-left text-xs min-w-[680px]">
+              <thead>
+                <tr className="border-b border-slate-100 bg-slate-50/60 text-slate-400 font-medium">
+                  <th className="py-3.5 px-6 font-medium whitespace-nowrap text-left">DATE (OLDEST FIRST)</th>
+                  <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">CUSTOMER DC NUMBER</th>
+                  <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">COMPANY</th>
+                  <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">MATERIAL</th>
+                  <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">RECEIVED</th>
+                  <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">USED</th>
+                  <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">BALANCE</th>
+                  <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">STATUS</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {allCustomerDCs.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-12 text-center text-slate-400">
+                      No Customer DCs recorded yet.
+                    </td>
+                  </tr>
+                ) : (
+                  customerDcsPagination.paginatedItems.map((rec) => {
+                    const tot = Number(rec.quantity || 0);
+                    const used = Number(rec.consumedQty || 0);
+                    const rem = Math.max(0, Math.round((tot - used) * 1000) / 1000);
+                    const statusLabel = rem <= 0 ? 'Completed' : used > 0 ? 'Partial' : 'Available';
+                    return (
+                      <tr key={rec.id} className="hover:bg-slate-50/60 transition-colors">
+                        <td className="py-3.5 px-6 text-slate-600 whitespace-nowrap">
+                          {new Date(rec.receiptDate).toLocaleDateString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                        </td>
+                        <td className="py-3.5 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                          {rec.customerDcNo || rec.challanNumber || '—'}
+                        </td>
+                        <td className="py-3.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                          {rec.company?.name || '—'}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-800 whitespace-nowrap">
+                          {rec.material?.productName || rec.materialName || '—'}
+                        </td>
+                        <td className="py-3.5 px-4 font-medium text-slate-900 whitespace-nowrap">
+                          {tot.toLocaleString('en-IN')} {rec.uom}
+                        </td>
+                        <td className="py-3.5 px-4 font-medium text-slate-600 whitespace-nowrap">
+                          {used.toLocaleString('en-IN')} {rec.uom}
+                        </td>
+                        <td className="py-3.5 px-4 font-bold text-slate-900 whitespace-nowrap">
+                          {rem.toLocaleString('en-IN')} {rec.uom}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
+                              rem <= 0
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : used > 0
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-slate-100 text-slate-700 border-slate-200'
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+          <TablePagination
+            page={customerDcsPagination.page}
+            pageSize={customerDcsPagination.pageSize}
+            totalItems={customerDcsPagination.totalItems}
+            onPageChange={customerDcsPagination.setPage}
+            onPageSizeChange={customerDcsPagination.setPageSize}
+          />
+        </div>
+      ) : (
+      <>
       {/* Search and Filters Bar */}
       <div className="p-4 rounded-3xl border border-slate-200 bg-white shadow-subtle flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-50 border border-slate-200 text-slate-500 text-xs w-full sm:w-80 focus-within:border-slate-400 focus-within:bg-white transition-all">
@@ -489,9 +677,9 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
               <tr className="border-b border-slate-100 bg-slate-50/60 text-slate-400 font-medium">
                 <th className="py-3.5 px-6 font-medium whitespace-nowrap text-left">DC NUMBER</th>
                 <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">DATE</th>
-                <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">CUSTOMER COMPANY</th>
+                <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">COMPANY</th>
                 <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">DISPATCHED ITEMS</th>
-                <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">ORDER NUMBER</th>
+                <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">CUSTOMER DC(S)</th>
                 <th className="py-3.5 px-4 font-medium whitespace-nowrap text-left">INVOICE STATUS</th>
                 <th className="py-3.5 px-6 text-left font-medium whitespace-nowrap">ACTIONS</th>
               </tr>
@@ -510,11 +698,11 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
                   </td>
                 </tr>
               ) : (
-                filteredDcs.map((dc) => (
+                dcsPagination.paginatedItems.map((dc) => (
                   <tr key={dc.id} className="hover:bg-slate-50/60 transition-colors">
                     {/* DC Number */}
                     <td className="py-4 px-6 font-semibold text-slate-900 font-mono text-xs whitespace-nowrap">
-                      DC - {dc.dcNumber}
+                      DC - {String(dc.dcNumber).padStart(3, '0')}
                     </td>
 
                     {/* Date */}
@@ -545,9 +733,9 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
                       </div>
                     </td>
 
-                    {/* Order Ref */}
-                    <td className="py-4 px-4 font-mono text-slate-600 whitespace-nowrap">
-                      {dc.yourOrderNo || '-'}
+                    {/* Customer DCs Consumed */}
+                    <td className="py-4 px-4 font-mono text-[11px] text-slate-700 whitespace-nowrap">
+                      {dc.customerDcRef || '—'}
                     </td>
 
                     {/* Status */}
@@ -615,11 +803,16 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
           </table>
         </div>
 
-        <div className="p-4 border-t border-slate-100 bg-slate-50/40 flex items-center justify-between text-xs text-slate-500">
-          <span>Showing {filteredDcs.length} Delivery Challans</span>
-          <span className="font-medium text-slate-700">Next Available Serial: DC-{nextDcNumber || '...'}</span>
-        </div>
+        <TablePagination
+          page={dcsPagination.page}
+          pageSize={dcsPagination.pageSize}
+          totalItems={dcsPagination.totalItems}
+          onPageChange={dcsPagination.setPage}
+          onPageSizeChange={dcsPagination.setPageSize}
+        />
       </div>
+      </>
+      )}
 
       {/* ──────────────────────────────────────────────────────────── */}
       {/* PRINT VIEW MODAL                                             */}
@@ -635,8 +828,8 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         title={editingDc ? 'Edit Delivery Challan' : 'Create Delivery Challan'}
-        subtitle={editingDc ? 'Update challan items, PO reference, or remarks' : 'Continuous sequential numbering starting from 1'}
-        badge={editingDc ? `DC - ${editingDc.dcNumber}` : `DC - ${nextDcNumber || '...'}`}
+        subtitle={editingDc ? 'Update challan items or remarks' : 'Continuous sequential numbering starting from 001'}
+        badge={editingDc ? `DC - ${String(editingDc.dcNumber).padStart(3, '0')}` : `DC - ${nextDcNumber ? String(nextDcNumber).padStart(3, '0') : '...'}`}
         footer={
           <>
             <button
@@ -667,21 +860,21 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
           {/* Company & Date Row */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">Customer Company *</label>
+              <label className="text-xs font-semibold text-slate-700">Company *</label>
               <CustomSelect
                 value={formData.companyId}
-                onChange={(val) => setFormData({ ...formData, companyId: val })}
+                onChange={(val) => handleCompanySelectInDC(val)}
                 options={companies.map((c) => ({
                   value: c.id,
                   label: c.name,
                   sublabel: c.gstin ? `GSTIN: ${c.gstin}` : undefined,
                 }))}
-                placeholder="-- Select Customer Company --"
+                placeholder="-- Select Company --"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">Dispatch Date *</label>
+              <label className="text-xs font-semibold text-slate-700">Date *</label>
               <CustomDatePicker
                 value={formData.dcDate}
                 onChange={(dateStr) => setFormData({ ...formData, dcDate: dateStr })}
@@ -693,7 +886,7 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
           {/* Selected Company Preview Box */}
           {selectedCompany && (
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1">
-              <div className="font-semibold text-slate-900">Consignee Billing Details:</div>
+              <div className="font-semibold text-slate-900">Company Address & GST:</div>
               <div>{selectedCompany.address}</div>
               {selectedCompany.gstin && (
                 <div className="font-mono text-slate-800">GSTIN: {selectedCompany.gstin}</div>
@@ -701,27 +894,15 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
             </div>
           )}
 
-          {/* Customer Order No & E-Way Bill */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">Customer Order Number</label>
-              <input
-                type="text"
-                value={formData.yourOrderNo}
-                onChange={(e) => setFormData({ ...formData, yourOrderNo: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-mono outline-none focus:border-slate-300"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">E-Way Bill Number</label>
-              <input
-                type="text"
-                value={formData.ewayBillNumber}
-                onChange={(e) => setFormData({ ...formData, ewayBillNumber: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-mono outline-none focus:border-slate-300"
-              />
-            </div>
+          {/* E-Way Bill Number */}
+          <div className="space-y-1.5">
+            <label className="text-xs font-semibold text-slate-700">E-Way Bill Number</label>
+            <input
+              type="text"
+              value={formData.ewayBillNumber}
+              onChange={(e) => setFormData({ ...formData, ewayBillNumber: e.target.value })}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-mono outline-none focus:border-slate-300"
+            />
           </div>
 
           {/* Dispatched Items Section */}
@@ -760,23 +941,25 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
                   )}
                 </div>
 
-                {/* Part Selector Dropdown with CustomSelect */}
+                {/* Part Selector Dropdown (filtered to selected company's materials) */}
                 <div className="space-y-1">
                   <label className="text-[11px] font-medium text-slate-600">
-                    Select Product (Optional)
+                    Material *
                   </label>
                   <CustomSelect
                     value={item.materialId || ''}
                     onChange={(val) => handleMaterialSelect(index, val)}
                     options={[
-                      { value: '', label: '-- Choose registered product or type below --' },
-                      ...materials.map((m) => ({
+                      ...(formData.companyId
+                        ? materials.filter((m) => !m.companyId || m.companyId === formData.companyId)
+                        : materials
+                      ).map((m) => ({
                         value: m.id,
                         label: m.productName,
-                        sublabel: m.partNumber ? `Part No: ${m.partNumber}` : undefined,
+                        sublabel: m.partNumber ? `Part Number: ${m.partNumber}` : undefined,
                       })),
                     ]}
-                    placeholder="-- Choose registered product or type below --"
+                    placeholder="-- Choose Material --"
                   />
                 </div>
 
@@ -830,6 +1013,82 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
               </div>
             ))}
           </div>
+
+          {/* Live Customer DC Stock Usage Preview */}
+          {formData.companyId && companyCustomerDCs.length > 0 && (() => {
+            const totalRequested = formData.items.reduce((s, it) => s + (Number(it.quantity) || 0), 0);
+            let remNeeded = totalRequested;
+            const previewRows = companyCustomerDCs
+              .map((rec) => {
+                const tot = Number(rec.quantity || 0);
+                const used = Number(rec.consumedQty || 0);
+                const avail = Math.max(0, Math.round((tot - used) * 1000) / 1000);
+                if (avail <= 0) return null;
+                const take = remNeeded > 0 ? Math.min(remNeeded, avail) : 0;
+                remNeeded = Math.max(0, Math.round((remNeeded - take) * 1000) / 1000);
+                return {
+                  id: rec.id,
+                  dcNo: rec.customerDcNo || rec.challanNumber || '—',
+                  date: new Date(rec.receiptDate).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+                  avail,
+                  take,
+                  leftAfter: Math.round((avail - take) * 1000) / 1000,
+                  uom: rec.uom || '',
+                };
+              })
+              .filter(Boolean) as Array<{ id: string; dcNo: string; date: string; avail: number; take: number; leftAfter: number; uom: string }>;
+
+            if (previewRows.length === 0) return null;
+
+            return (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-800 text-[11px] uppercase tracking-wider">
+                    Customer DC Stock Usage (Oldest Date First)
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {previewRows.map((row) => (
+                    <div
+                      key={row.id}
+                      className={`p-3 rounded-xl border transition-colors ${
+                        row.take > 0
+                          ? 'bg-white border-emerald-200 shadow-2xs'
+                          : 'bg-white/70 border-slate-200/70'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-semibold text-slate-900 text-xs">
+                            Customer DC: {row.dcNo}
+                          </span>
+                          <span className="text-[11px] text-slate-500">({row.date})</span>
+                        </div>
+                        <div className="flex items-center gap-3 text-[11px] flex-wrap">
+                          <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-medium">
+                            Available: {row.avail} {row.uom}
+                          </span>
+                          {row.take > 0 && (
+                            <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                              Using: {row.take} {row.uom}
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-800 font-semibold">
+                            Balance: {row.leftAfter} {row.uom}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {remNeeded > 0 && (
+                  <div className="text-[11px] font-semibold text-rose-600 pt-1">
+                    Not enough Customer DC stock: {remNeeded} units short.
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Overall Remarks */}
           <div className="space-y-1.5">

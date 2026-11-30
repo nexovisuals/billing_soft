@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { UserSession } from '../types';
 import SlideOverDrawer from './common/SlideOverDrawer';
+import TablePagination, { usePagination } from './common/TablePagination';
 
 interface Company {
   id: string;
@@ -118,6 +119,16 @@ export default function CompanyManager({ session }: CompanyManagerProps) {
       return;
     }
 
+    if (!formData.gstin.trim()) {
+      setFormError('GSTIN is required for customer company registration and billing.');
+      return;
+    }
+
+    if (formData.gstin.trim().length !== 15) {
+      setFormError('GSTIN must be exactly 15 characters (e.g. 33AADCC7953Q1Z3).');
+      return;
+    }
+
     try {
       setFormError(null);
       const url = editingCompany
@@ -187,6 +198,8 @@ export default function CompanyManager({ session }: CompanyManagerProps) {
     if (statusFilter === 'inactive') return matchesSearch && !c.isActive;
     return matchesSearch;
   });
+
+  const companiesPagination = usePagination(filteredCompanies, 10);
 
   return (
     <div className="space-y-6">
@@ -294,7 +307,7 @@ export default function CompanyManager({ session }: CompanyManagerProps) {
                   </td>
                 </tr>
               ) : (
-                filteredCompanies.map((company) => (
+                companiesPagination.paginatedItems.map((company) => (
                   <tr key={company.id} className="hover:bg-slate-50/60 transition-colors">
                     {/* Name & Address */}
                     <td className="py-4 px-6 whitespace-nowrap">
@@ -396,10 +409,13 @@ export default function CompanyManager({ session }: CompanyManagerProps) {
           </table>
         </div>
 
-        <div className="p-4 border-t border-slate-100 bg-slate-50/40 flex items-center justify-between text-xs text-slate-500">
-          <span>Total {filteredCompanies.length} companies listed</span>
-          <span className="font-medium text-slate-700">Company-wise Material Ledger Enabled</span>
-        </div>
+        <TablePagination
+          page={companiesPagination.page}
+          pageSize={companiesPagination.pageSize}
+          totalItems={companiesPagination.totalItems}
+          onPageChange={companiesPagination.setPage}
+          onPageSizeChange={companiesPagination.setPageSize}
+        />
       </div>
 
       {/* ──────────────────────────────────────────────────────────── */}
@@ -464,10 +480,14 @@ export default function CompanyManager({ session }: CompanyManagerProps) {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* GSTIN */}
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-slate-700">GSTIN</label>
+              <label className="text-xs font-semibold text-slate-700">
+                GSTIN <span className="text-rose-500">*</span>
+              </label>
               <input
                 type="text"
+                required
                 maxLength={15}
+                placeholder="e.g. 33AADCC7953Q1Z3"
                 value={formData.gstin}
                 onChange={(e) => setFormData({ ...formData, gstin: e.target.value.toUpperCase() })}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 font-mono outline-none focus:border-slate-300"

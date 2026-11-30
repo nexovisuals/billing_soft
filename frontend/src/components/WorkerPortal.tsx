@@ -31,8 +31,7 @@ interface AttendanceEntry {
 }
 
 export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
-  const [activeTab, setActiveTab] = useState<'work' | 'attendance'>('work');
-  const [companies, setCompanies] = useState<Array<{ id: string; name: string }>>([]);
+  const [activeTab, setActiveTab] = useState<'work' | 'extra' | 'attendance'>('work');
   const [materials, setMaterials] = useState<Array<{ id: string; productName: string; partNumber?: string }>>([]);
   const [entries, setEntries] = useState<DailyWorkEntry[]>([]);
   const [attendanceList, setAttendanceList] = useState<AttendanceEntry[]>([]);
@@ -41,28 +40,29 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Daily Work Form State
-  const [companyId, setCompanyId] = useState('');
+  const [machineNumber, setMachineNumber] = useState('');
   const [materialId, setMaterialId] = useState('');
   const [description, setDescription] = useState('');
   const [quantityDone, setQuantityDone] = useState('');
-  const [quantityScrap, setQuantityScrap] = useState('0');
+  const [quantityScrap, setQuantityScrap] = useState('');
   const [workingHours, setWorkingHours] = useState('8');
   const [remarks, setRemarks] = useState('');
+
+  // Extra Work Form State
+  const [extraMachineNumber, setExtraMachineNumber] = useState('');
+  const [extraMaterialId, setExtraMaterialId] = useState('');
+  const [extraQty, setExtraQty] = useState('');
+  const [extraHours, setExtraHours] = useState('');
 
   // Attendance Form State
   const [attendanceDate, setAttendanceDate] = useState(new Date().toISOString().split('T')[0]);
   const [attendanceStatus, setAttendanceStatus] = useState<'PRESENT' | 'HALF_DAY' | 'ON_LEAVE'>('PRESENT');
+  const [attendanceShiftType, setAttendanceShiftType] = useState<'NORMAL' | 'DOUBLE'>('NORMAL');
+  const [attendanceOtHours, setAttendanceOtHours] = useState('');
   const [attendanceRemarks, setAttendanceRemarks] = useState('');
 
-  // Load companies, materials, work history & attendance
+  // Load materials, work history & attendance
   useEffect(() => {
-    fetch(`${API_BASE_URL}/api/stats`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.companies) setCompanies(data.companies);
-      })
-      .catch(console.error);
-
     fetch(`${API_BASE_URL}/api/materials`, {
       headers: { Authorization: `Bearer ${session.token}` },
     })
@@ -110,8 +110,8 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
 
   const handleWorkSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!companyId || !quantityDone) {
-      setMessage({ type: 'error', text: 'Please select customer and enter completed quantity.' });
+    if (!materialId || !machineNumber.trim() || !quantityDone) {
+      setMessage({ type: 'error', text: 'Please select material, enter machine number, and completed quantity.' });
       return;
     }
 
@@ -128,8 +128,8 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
           Authorization: `Bearer ${session.token}`,
         },
         body: JSON.stringify({
-          companyId,
-          materialId: materialId || undefined,
+          materialId,
+          machineNumber: machineNumber.trim(),
           description: description || `CNC machining operation on ${selectedPart?.productName || 'component'}`,
           drawingNumber: selectedPart?.partNumber || undefined,
           partNumber: selectedPart?.partNumber || undefined,
@@ -157,6 +157,55 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
     }
   };
 
+  const handleExtraWorkSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!extraMachineNumber.trim() || !extraMaterialId || !extraQty || !extraHours) {
+      setMessage({ type: 'error', text: 'Please enter machine number, material, quantity, and hours.' });
+      return;
+    }
+
+    setLoading(true);
+    setMessage(null);
+
+    const selectedPart = materials.find((m) => m.id === extraMaterialId);
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/worker/daily-work`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.token}`,
+        },
+        body: JSON.stringify({
+          materialId: extraMaterialId,
+          machineNumber: extraMachineNumber.trim(),
+          description: `Extra Work: ${selectedPart?.productName || 'Material'}`,
+          drawingNumber: selectedPart?.partNumber || undefined,
+          partNumber: selectedPart?.partNumber || undefined,
+          quantityDone: parseFloat(extraQty),
+          quantityScrap: 0,
+          workingHours: parseFloat(extraHours),
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to submit extra work.');
+      }
+
+      setMessage({ type: 'success', text: 'Extra work submitted successfully! Awaiting admin approval.' });
+      setExtraMachineNumber('');
+      setExtraMaterialId('');
+      setExtraQty('');
+      setExtraHours('');
+      loadAllHistory();
+    } catch (err: any) {
+      setMessage({ type: 'error', text: err.message || 'Submission failed' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleAttendanceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -172,6 +221,8 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
         body: JSON.stringify({
           date: attendanceDate,
           status: attendanceStatus,
+          shiftType: attendanceShiftType,
+          overtimeHours: parseFloat(attendanceOtHours) || 0,
           remarks: attendanceRemarks || undefined,
         }),
       });
@@ -185,6 +236,7 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
         type: 'success',
         text: `Attendance for ${new Date(attendanceDate).toLocaleDateString('en-IN')} submitted! Awaiting admin approval.`,
       });
+      setAttendanceOtHours('');
       setAttendanceRemarks('');
       loadAllHistory();
     } catch (err: any) {
@@ -231,10 +283,10 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
       {/* Main Touch Optimized Container */}
       <main className="flex-1 max-w-2xl w-full mx-auto p-4 sm:p-6 space-y-5">
         {/* Module Switcher Tabs */}
-        <div className="grid grid-cols-2 p-1 rounded-2xl bg-slate-200/80 border border-slate-300/80 text-xs font-semibold">
+        <div className="grid grid-cols-3 p-1 rounded-2xl bg-slate-200/80 border border-slate-300/80 text-xs font-semibold">
           <button
             onClick={() => setActiveTab('work')}
-            className={`flex items-center justify-center gap-2 py-2.5 rounded-xl transition-all ${
+            className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl transition-all ${
               activeTab === 'work' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -243,13 +295,23 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
           </button>
 
           <button
+            onClick={() => setActiveTab('extra')}
+            className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl transition-all ${
+              activeTab === 'extra' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Plus className="w-4 h-4" />
+            <span>Extra Work</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab('attendance')}
-            className={`flex items-center justify-center gap-2 py-2.5 rounded-xl transition-all ${
+            className={`flex items-center justify-center gap-1.5 py-2.5 rounded-xl transition-all ${
               activeTab === 'attendance' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <UserCheck className="w-4 h-4" />
-            <span>Mark Attendance</span>
+            <span>Attendance</span>
           </button>
         </div>
 
@@ -291,28 +353,26 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
               <form onSubmit={handleWorkSubmit} className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-700">Customer Company *</label>
+                    <label className="text-xs font-semibold text-slate-700">Material *</label>
                     <CustomSelect
-                      value={companyId}
-                      onChange={setCompanyId}
-                      placeholder="-- Select Customer --"
-                      options={companies.map((c) => ({
-                        value: c.id,
-                        label: c.name,
+                      value={materialId}
+                      onChange={setMaterialId}
+                      placeholder="-- Select Material --"
+                      options={materials.map((m) => ({
+                        value: m.id,
+                        label: `${m.productName}${m.partNumber ? ` (${m.partNumber})` : ''}`,
                       }))}
                     />
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-700">Product / Part</label>
-                    <CustomSelect
-                      value={materialId}
-                      onChange={setMaterialId}
-                      placeholder="-- Select Part --"
-                      options={materials.map((m) => ({
-                        value: m.id,
-                        label: `${m.productName}${m.partNumber ? ` (${m.partNumber})` : ''}`,
-                      }))}
+                    <label className="text-xs font-semibold text-slate-700">Machine Number *</label>
+                    <input
+                      type="text"
+                      required
+                      value={machineNumber}
+                      onChange={(e) => setMachineNumber(e.target.value)}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-900 font-mono outline-none focus:bg-white focus:border-slate-400"
                     />
                   </div>
                 </div>
@@ -443,7 +503,89 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
         )}
 
         {/* ──────────────────────────────────────────────────────────── */}
-        {/* TAB 2: MARK ATTENDANCE                                       */}
+        {/* TAB 2: EXTRA WORK                                            */}
+        {/* ──────────────────────────────────────────────────────────── */}
+        {activeTab === 'extra' && (
+          <div className="space-y-5">
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="p-5 sm:p-6 rounded-3xl border border-slate-200 bg-white shadow-xs space-y-4"
+            >
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Extra Work Entry</h2>
+              </div>
+
+              <form onSubmit={handleExtraWorkSubmit} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700">Machine Number *</label>
+                    <input
+                      type="text"
+                      required
+                      value={extraMachineNumber}
+                      onChange={(e) => setExtraMachineNumber(e.target.value)}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-900 font-mono outline-none focus:bg-white focus:border-slate-400"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700">Material *</label>
+                    <CustomSelect
+                      value={extraMaterialId}
+                      onChange={setExtraMaterialId}
+                      placeholder="-- Select Material --"
+                      options={materials.map((m) => ({
+                        value: m.id,
+                        label: `${m.productName}${m.partNumber ? ` (${m.partNumber})` : ''}`,
+                      }))}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700">Quantity *</label>
+                    <input
+                      type="number"
+                      step="1"
+                      min="1"
+                      required
+                      value={extraQty}
+                      onChange={(e) => setExtraQty(e.target.value)}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-900 outline-none focus:bg-white focus:border-slate-400 font-bold"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700">Hours *</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      required
+                      value={extraHours}
+                      onChange={(e) => setExtraHours(e.target.value)}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-900 outline-none focus:bg-white focus:border-slate-400 font-medium"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full h-12 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold active:scale-[0.99] transition-all flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+                >
+                  <Plus className="w-4 h-4 text-white" />
+                  <span>{loading ? 'Submitting...' : 'Submit Extra Work'}</span>
+                </button>
+              </form>
+            </motion.div>
+          </div>
+        )}
+
+        {/* ──────────────────────────────────────────────────────────── */}
+        {/* TAB 3: MARK ATTENDANCE                                       */}
         {/* ──────────────────────────────────────────────────────────── */}
         {activeTab === 'attendance' && (
           <div className="space-y-5">
@@ -486,6 +628,33 @@ export default function WorkerPortal({ session, onLogout }: WorkerPortalProps) {
                         {opt.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700">Shift Type *</label>
+                    <CustomSelect
+                      value={attendanceShiftType}
+                      onChange={(val) => setAttendanceShiftType(val as any)}
+                      options={[
+                        { value: 'NORMAL', label: 'Normal Shift' },
+                        { value: 'DOUBLE', label: 'Double Shift' },
+                      ]}
+                      searchable={false}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700">Overtime Hours (Optional)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={attendanceOtHours}
+                      onChange={(e) => setAttendanceOtHours(e.target.value)}
+                      className="w-full h-11 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-900 font-semibold outline-none focus:bg-white focus:border-slate-400"
+                    />
                   </div>
                 </div>
 

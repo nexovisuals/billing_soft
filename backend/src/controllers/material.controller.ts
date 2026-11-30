@@ -4,11 +4,13 @@ import prisma from '../prisma.js';
 import { AuthRequest } from '../middleware/auth.middleware.js';
 
 const materialSchema = z.object({
-  productName: z.string().min(2, 'Product or component name is required'),
+  productName: z.string().min(2, 'Material name is required'),
+  productNumber: z.string().optional().nullable(),
   drawingNumber: z.string().optional().nullable(),
   partNumber: z.string().optional().nullable(),
   description: z.string().optional().nullable(),
-  rate: z.number().min(0, 'Rate must be a non-negative number').default(0),
+  companyId: z.string().optional().nullable(),
+  rate: z.number().min(0, 'Price must be a non-negative number').default(0),
   uom: z.string().min(1, 'Unit of measurement is required').default('nos'),
   hsnSacCode: z.string().min(2, 'HSN/SAC code is required').default('998898'),
   gstRate: z.number().min(0).max(100).default(18.0),
@@ -21,6 +23,7 @@ export async function getMaterials(req: AuthRequest, res: Response): Promise<voi
     const materials = await prisma.material.findMany({
       orderBy: { productName: 'asc' },
       include: {
+        company: { select: { id: true, name: true } },
         _count: {
           select: {
             dcItems: true,
@@ -52,14 +55,19 @@ export async function createMaterial(req: AuthRequest, res: Response): Promise<v
     const material = await prisma.material.create({
       data: {
         productName: data.productName,
+        productNumber: data.productNumber || null,
         drawingNumber: data.drawingNumber || null,
         partNumber: data.partNumber || null,
         description: data.description || null,
+        companyId: data.companyId || null,
         rate: data.rate,
         uom: data.uom,
         hsnSacCode: data.hsnSacCode,
         gstRate: data.gstRate,
         isActive: data.isActive ?? true,
+      },
+      include: {
+        company: { select: { id: true, name: true } },
       },
     });
 
@@ -106,14 +114,19 @@ export async function updateMaterial(req: AuthRequest, res: Response): Promise<v
       where: { id },
       data: {
         productName: data.productName ?? existing.productName,
+        productNumber: data.productNumber !== undefined ? data.productNumber : existing.productNumber,
         drawingNumber: data.drawingNumber !== undefined ? data.drawingNumber : existing.drawingNumber,
         partNumber: data.partNumber !== undefined ? data.partNumber : existing.partNumber,
         description: data.description !== undefined ? data.description : existing.description,
+        companyId: data.companyId !== undefined ? (data.companyId || null) : existing.companyId,
         rate: data.rate !== undefined ? data.rate : existing.rate,
         uom: data.uom ?? existing.uom,
         hsnSacCode: data.hsnSacCode ?? existing.hsnSacCode,
         gstRate: data.gstRate !== undefined ? data.gstRate : existing.gstRate,
         isActive: data.isActive !== undefined ? data.isActive : existing.isActive,
+      },
+      include: {
+        company: { select: { id: true, name: true } },
       },
     });
 

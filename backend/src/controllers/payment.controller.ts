@@ -7,12 +7,17 @@ import { InvoiceStatus } from '@prisma/client';
 const recordPaymentSchema = z.object({
   companyId: z.string().min(1, 'Customer company is required'),
   invoiceId: z.string().optional().nullable(),
-  amount: z.number().min(1, 'Payment amount must be greater than zero'),
+  amount: z.number().min(0, 'Payment amount cannot be negative').default(0),
+  creditAmount: z.number().min(0, 'Credit amount cannot be negative').optional().default(0),
+  debitAmount: z.number().min(0, 'Debit amount cannot be negative').optional().default(0),
   paymentDate: z.string().optional(),
   paymentMode: z.string().default('NEFT/RTGS'),
   referenceNo: z.string().optional().nullable(),
   remarks: z.string().optional().nullable(),
-});
+}).refine(
+  (data) => data.amount > 0 || (data.creditAmount || 0) > 0 || (data.debitAmount || 0) > 0,
+  { message: 'Enter at least one non-zero Amount, Credit, or Debit value' }
+);
 
 // GET /api/payments - List all payments with optional filtering
 export async function getPayments(req: AuthRequest, res: Response): Promise<void> {
@@ -51,14 +56,24 @@ export async function getPayments(req: AuthRequest, res: Response): Promise<void
     });
 
     // Summary calculations
-    const [totalAggregate, thisMonthAggregate] = await Promise.all([
-      prisma.payment.aggregate({ _sum: { amount: true }, _count: { id: true } }),
+    const [totalAggregate, bankAggregate, thisMonthAggregate] = await Promise.all([
+      prisma.payment.aggregate({
+        _sum: { amount: true, creditAmount: true, debitAmount: true },
+        _count: { id: true },
+      }),
+      prisma.payment.aggregate({
+        _sum: { amount: true },
+        where: {
+          paymentMode: { notIn: ['Credit Note', 'Debit Note'] },
+        },
+      }),
       prisma.payment.aggregate({
         _sum: { amount: true },
         where: {
           paymentDate: {
             gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
           },
+          paymentMode: { notIn: ['Credit Note', 'Debit Note'] },
         },
       }),
     ]);
@@ -66,7 +81,10 @@ export async function getPayments(req: AuthRequest, res: Response): Promise<void
     res.status(200).json({
       payments,
       summary: {
-        totalCollected: Number(totalAggregate._sum.amount || 0),
+        totalCollected: Number(bankAggregate._sum.amount || 0),
+        totalCredit: Number(totalAggregate._sum.creditAmount || 0),
+        totalDebit: Number(totalAggregate._sum.debitAmount || 0),
+        totalAllEntries: Number(totalAggregate._sum.amount || 0),
         totalTransactions: totalAggregate._count.id,
         thisMonthCollected: Number(thisMonthAggregate._sum.amount || 0),
       },
@@ -86,7 +104,7 @@ export async function recordPayment(req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    const { companyId, invoiceId, amount, paymentDate, paymentMode, referenceNo, remarks } =
+    const { companyId, invoiceId, amount, creditAmount = 0, debitAmount = 0, paymentDate, paymentMode, referenceNo, remarks } =
       validation.data;
 
     // Verify company
@@ -109,6 +127,8 @@ export async function recordPayment(req: AuthRequest, res: Response): Promise<vo
       }
     }
 
+    const netSettled = Math.round((amount + creditAmount - debitAmount) * 100) / 100;
+
     // Atomic transaction: create payment, update invoice status & balance, write audit log
     const result = await prisma.$transaction(async (tx) => {
       const payment = await tx.payment.create({
@@ -116,6 +136,8 @@ export async function recordPayment(req: AuthRequest, res: Response): Promise<vo
           companyId,
           invoiceId: invoiceId || null,
           amount,
+          creditAmount,
+          debitAmount,
           paymentDate: paymentDate ? new Date(paymentDate) : new Date(),
           paymentMode,
           referenceNo: referenceNo || null,
@@ -131,8 +153,8 @@ export async function recordPayment(req: AuthRequest, res: Response): Promise<vo
       if (invoiceId && invoice) {
         const curPaid = Number(invoice.paidAmount);
         const total = Number(invoice.totalAmount);
-        const newPaid = Math.round((curPaid + amount) * 100) / 100;
-        const newBalance = Math.round((total - newPaid) * 100) / 100;
+        const newPaid = Math.max(0, Math.round((curPaid + netSettled) * 100) / 100);
+        const newBalance = Math.max(0, Math.round((total - newPaid) * 100) / 100);
 
         let newStatus: InvoiceStatus = InvoiceStatus.PARTIALLY_PAID;
         if (newBalance <= 0) {
@@ -145,7 +167,7 @@ export async function recordPayment(req: AuthRequest, res: Response): Promise<vo
           where: { id: invoiceId },
           data: {
             paidAmount: newPaid,
-            balanceDue: Math.max(0, newBalance),
+            balanceDue: newBalance,
             status: newStatus,
           },
         });
@@ -160,6 +182,8 @@ export async function recordPayment(req: AuthRequest, res: Response): Promise<vo
           changedBy: req.user?.username || 'admin',
           newValues: {
             amount,
+            creditAmount,
+            debitAmount,
             companyName: company.name,
             invoiceNumber: invoice ? invoice.invoiceNumber : 'On-Account',
             paymentMode,
@@ -199,11 +223,11 @@ export async function deletePayment(req: AuthRequest, res: Response): Promise<vo
     await prisma.$transaction(async (tx) => {
       // Revert invoice balances if payment was linked to an invoice
       if (payment.invoiceId && payment.invoice) {
-        const amountReversed = Number(payment.amount);
+        const netReversed = Number(payment.amount) + Number(payment.creditAmount || 0) - Number(payment.debitAmount || 0);
         const curPaid = Number(payment.invoice.paidAmount);
         const total = Number(payment.invoice.totalAmount);
-        const newPaid = Math.max(0, Math.round((curPaid - amountReversed) * 100) / 100);
-        const newBalance = Math.round((total - newPaid) * 100) / 100;
+        const newPaid = Math.max(0, Math.round((curPaid - netReversed) * 100) / 100);
+        const newBalance = Math.max(0, Math.round((total - newPaid) * 100) / 100);
 
         let newStatus: InvoiceStatus = InvoiceStatus.UNPAID;
         if (newPaid > 0 && newBalance > 0) {
@@ -269,34 +293,36 @@ export async function updatePayment(req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    const { companyId, invoiceId, amount, paymentDate, paymentMode, referenceNo, remarks } =
+    const { companyId, invoiceId, amount, creditAmount = 0, debitAmount = 0, paymentDate, paymentMode, referenceNo, remarks } =
       validation.data;
 
     await prisma.$transaction(async (tx) => {
-      // If invoice was linked, first reverse old payment amount
+      // If invoice was linked, first reverse old payment net settlement
       if (existing.invoiceId && existing.invoice) {
+        const oldNet = Number(existing.amount) + Number(existing.creditAmount || 0) - Number(existing.debitAmount || 0);
         const curPaid = Number(existing.invoice.paidAmount);
         const total = Number(existing.invoice.totalAmount);
-        const rolledBackPaid = Math.max(0, curPaid - Number(existing.amount));
-        const rolledBackBalance = Math.round((total - rolledBackPaid) * 100) / 100;
+        const rolledBackPaid = Math.max(0, Math.round((curPaid - oldNet) * 100) / 100);
+        const rolledBackBalance = Math.max(0, Math.round((total - rolledBackPaid) * 100) / 100);
         await tx.invoice.update({
           where: { id: existing.invoiceId },
           data: {
             paidAmount: rolledBackPaid,
             balanceDue: rolledBackBalance,
-            status: rolledBackPaid === 0 ? InvoiceStatus.UNPAID : InvoiceStatus.PARTIALLY_PAID,
+            status: rolledBackPaid === 0 ? InvoiceStatus.UNPAID : rolledBackBalance <= 0 ? InvoiceStatus.PAID : InvoiceStatus.PARTIALLY_PAID,
           },
         });
       }
 
-      // If new or same invoiceId is provided, apply new payment amount
+      // If new or same invoiceId is provided, apply new payment net settlement
+      const newNet = Math.round((amount + creditAmount - debitAmount) * 100) / 100;
       if (invoiceId) {
         const targetInvoice = await tx.invoice.findUnique({ where: { id: invoiceId } });
         if (targetInvoice) {
           const curPaid = Number(targetInvoice.paidAmount);
           const total = Number(targetInvoice.totalAmount);
-          const newPaid = Math.round((curPaid + amount) * 100) / 100;
-          const newBalance = Math.round((total - newPaid) * 100) / 100;
+          const newPaid = Math.max(0, Math.round((curPaid + newNet) * 100) / 100);
+          const newBalance = Math.max(0, Math.round((total - newPaid) * 100) / 100);
 
           let newStatus: InvoiceStatus = InvoiceStatus.PARTIALLY_PAID;
           if (newBalance <= 0) {
@@ -309,7 +335,7 @@ export async function updatePayment(req: AuthRequest, res: Response): Promise<vo
             where: { id: invoiceId },
             data: {
               paidAmount: newPaid,
-              balanceDue: Math.max(0, newBalance),
+              balanceDue: newBalance,
               status: newStatus,
             },
           });
@@ -323,6 +349,8 @@ export async function updatePayment(req: AuthRequest, res: Response): Promise<vo
           companyId,
           invoiceId: invoiceId || null,
           amount,
+          creditAmount,
+          debitAmount,
           paymentDate: paymentDate ? new Date(paymentDate) : existing.paymentDate,
           paymentMode,
           referenceNo: referenceNo || null,

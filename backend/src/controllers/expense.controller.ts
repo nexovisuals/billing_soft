@@ -12,6 +12,7 @@ const purchaseSchema = z.object({
   uom: z.string().default('pcs'),
   unitPrice: z.number().min(0, 'Unit price cannot be negative'),
   totalAmount: z.number().optional(),
+  paidAmount: z.number().min(0, 'Paid amount cannot be negative').optional(),
   supplierBillNo: z.string().optional().nullable(),
   paymentStatus: z.string().default('PAID'),
   purchaseDate: z.string().optional(),
@@ -52,12 +53,31 @@ export async function getPurchases(req: AuthRequest, res: Response): Promise<voi
     });
 
     const totalAgg = await prisma.purchase.aggregate({
-      _sum: { totalAmount: true },
+      _sum: { totalAmount: true, paidAmount: true, balanceAmount: true },
     });
+
+    // Ensure legacy rows without paidAmount/balanceAmount populated are accounted for cleanly
+    let computedPaid = 0;
+    let computedBalance = 0;
+    for (const p of purchases) {
+      const tot = Number(p.totalAmount || 0);
+      const bal = Number(p.balanceAmount || 0);
+      const paid = Number(p.paidAmount || 0);
+      if (bal > 0 || paid > 0) {
+        computedPaid += paid;
+        computedBalance += bal;
+      } else if (p.paymentStatus === 'PENDING' || p.paymentStatus === 'CREDIT') {
+        computedBalance += tot;
+      } else {
+        computedPaid += tot;
+      }
+    }
 
     res.status(200).json({
       purchases,
       totalAmount: Number(totalAgg._sum.totalAmount || 0),
+      totalPaid: Math.round(computedPaid * 100) / 100,
+      totalBalance: Math.round(computedBalance * 100) / 100,
     });
   } catch (error: any) {
     console.error('getPurchases error:', error);
@@ -82,6 +102,7 @@ export async function createPurchase(req: AuthRequest, res: Response): Promise<v
       uom,
       unitPrice,
       totalAmount,
+      paidAmount,
       supplierBillNo,
       paymentStatus,
       purchaseDate,
@@ -89,6 +110,9 @@ export async function createPurchase(req: AuthRequest, res: Response): Promise<v
     } = validation.data;
 
     const computedTotal = totalAmount || Math.round(quantity * unitPrice * 100) / 100;
+    const finalPaid = Math.min(computedTotal, Math.max(0, Number(paidAmount ?? 0)));
+    const finalBalance = Math.max(0, Math.round((computedTotal - finalPaid) * 100) / 100);
+    const status = finalBalance <= 0 ? 'PAID' : finalPaid > 0 ? 'PARTIAL' : 'PENDING';
 
     const purchase = await prisma.purchase.create({
       data: {
@@ -99,8 +123,10 @@ export async function createPurchase(req: AuthRequest, res: Response): Promise<v
         uom: uom || 'pcs',
         unitPrice,
         totalAmount: computedTotal,
+        paidAmount: finalPaid,
+        balanceAmount: finalBalance,
         supplierBillNo: supplierBillNo || null,
-        paymentStatus: paymentStatus || 'PAID',
+        paymentStatus: status,
         purchaseDate: purchaseDate ? new Date(purchaseDate) : new Date(),
         remarks: remarks || null,
       },
@@ -188,6 +214,7 @@ export async function updatePurchase(req: AuthRequest, res: Response): Promise<v
       uom,
       unitPrice,
       totalAmount,
+      paidAmount,
       supplierBillNo,
       paymentStatus,
       purchaseDate,
@@ -195,6 +222,9 @@ export async function updatePurchase(req: AuthRequest, res: Response): Promise<v
     } = validation.data;
 
     const computedTotal = totalAmount || Math.round(quantity * unitPrice * 100) / 100;
+    const finalPaid = Math.min(computedTotal, Math.max(0, Number(paidAmount ?? 0)));
+    const finalBalance = Math.max(0, Math.round((computedTotal - finalPaid) * 100) / 100);
+    const status = finalBalance <= 0 ? 'PAID' : finalPaid > 0 ? 'PARTIAL' : 'PENDING';
 
     const updated = await prisma.purchase.update({
       where: { id },
@@ -206,8 +236,10 @@ export async function updatePurchase(req: AuthRequest, res: Response): Promise<v
         uom: uom || 'pcs',
         unitPrice,
         totalAmount: computedTotal,
+        paidAmount: finalPaid,
+        balanceAmount: finalBalance,
         supplierBillNo: supplierBillNo || null,
-        paymentStatus: paymentStatus || 'PAID',
+        paymentStatus: status,
         purchaseDate: purchaseDate ? new Date(purchaseDate) : existing.purchaseDate,
         remarks: remarks || null,
       },
@@ -220,6 +252,69 @@ export async function updatePurchase(req: AuthRequest, res: Response): Promise<v
   } catch (error: any) {
     console.error('updatePurchase error:', error);
     res.status(500).json({ error: 'Failed to update purchase' });
+  }
+}
+
+// POST /api/expenses/purchases/:id/pay
+export async function payPurchaseBalance(req: AuthRequest, res: Response): Promise<void> {
+  try {
+    const { id } = req.params;
+    const payAmount = Number(req.body?.payAmount);
+
+    if (!payAmount || payAmount <= 0) {
+      res.status(400).json({ error: 'Payment amount must be greater than zero' });
+      return;
+    }
+
+    const existing = await prisma.purchase.findUnique({ where: { id } });
+    if (!existing) {
+      res.status(404).json({ error: 'Purchase record not found' });
+      return;
+    }
+
+    const total = Number(existing.totalAmount || 0);
+    const hasExplicitBal = Number(existing.balanceAmount || 0) > 0 || Number(existing.paidAmount || 0) > 0;
+    const currentPaid = hasExplicitBal
+      ? Number(existing.paidAmount || 0)
+      : existing.paymentStatus === 'PENDING'
+      ? 0
+      : total;
+
+    const newPaid = Math.min(total, Math.round((currentPaid + payAmount) * 100) / 100);
+    const newBalance = Math.max(0, Math.round((total - newPaid) * 100) / 100);
+    const newStatus = newBalance <= 0 ? 'PAID' : 'PARTIAL';
+
+    const updated = await prisma.purchase.update({
+      where: { id },
+      data: {
+        paidAmount: newPaid,
+        balanceAmount: newBalance,
+        paymentStatus: newStatus,
+      },
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        entityType: 'PURCHASE',
+        entityId: id,
+        action: 'UPDATE',
+        changedBy: req.user?.username || 'admin',
+        reason: `Paid ₹${payAmount} towards purchase balance`,
+        newValues: {
+          paidAmount: newPaid,
+          balanceAmount: newBalance,
+          paymentStatus: newStatus,
+        },
+      },
+    });
+
+    res.status(200).json({
+      message: `Paid ₹${payAmount.toLocaleString('en-IN')} towards ${existing.itemName}`,
+      purchase: updated,
+    });
+  } catch (error: any) {
+    console.error('payPurchaseBalance error:', error);
+    res.status(500).json({ error: 'Failed to record purchase payment' });
   }
 }
 

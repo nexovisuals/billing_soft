@@ -115,6 +115,13 @@ export async function getPendingDCs(req: AuthRequest, res: Response): Promise<vo
             material: true,
           },
         },
+        allocations: {
+          include: {
+            receipt: {
+              select: { id: true, challanNumber: true, receiptDate: true },
+            },
+          },
+        },
       },
       orderBy: { dcDate: 'asc' },
     });
@@ -159,6 +166,14 @@ export async function getInvoices(req: AuthRequest, res: Response): Promise<void
             gstin: true,
             phoneNumber: true,
             address: true,
+          },
+        },
+        challans: {
+          select: {
+            id: true,
+            dcNumber: true,
+            dcDate: true,
+            customerDcRef: true,
           },
         },
         _count: {
@@ -331,6 +346,7 @@ export async function createInvoice(req: AuthRequest, res: Response): Promise<vo
 
     // Check delivery challans if provided
     let challanRefString = '';
+    let customerDcRefString = '';
     let selectedChallans: any[] = [];
     if (challanIds && challanIds.length > 0) {
       selectedChallans = await prisma.deliveryChallan.findMany({
@@ -338,6 +354,13 @@ export async function createInvoice(req: AuthRequest, res: Response): Promise<vo
           id: { in: challanIds },
           companyId,
           status: DCStatus.PENDING_INVOICING,
+        },
+        include: {
+          allocations: {
+            include: {
+              receipt: { select: { challanNumber: true, receiptDate: true } },
+            },
+          },
         },
       });
 
@@ -351,9 +374,25 @@ export async function createInvoice(req: AuthRequest, res: Response): Promise<vo
       challanRefString = selectedChallans
         .map((dc) => {
           const dateStr = new Date(dc.dcDate).toLocaleDateString('en-GB');
-          return `SVT DC: ${dc.dcNumber} / ${dateStr}`;
+          return `SVT DC: ${String(dc.dcNumber).padStart(3, '0')} / ${dateStr}`;
         })
         .join(', ');
+
+      const custDcMap = new Map<string, number>();
+      selectedChallans.forEach((dc) => {
+        (dc.allocations || []).forEach((alloc: any) => {
+          const label = alloc.receipt?.challanNumber || new Date(alloc.receipt?.receiptDate).toLocaleDateString('en-GB');
+          custDcMap.set(label, (custDcMap.get(label) || 0) + Number(alloc.allocatedQty || 0));
+        });
+      });
+      if (custDcMap.size > 0) {
+        customerDcRefString = Array.from(custDcMap.entries())
+          .map(([dcNo, qty]) => `${dcNo} (${qty})`)
+          .join(', ');
+      } else {
+        const directRefs = selectedChallans.map((dc) => dc.customerDcRef).filter(Boolean);
+        customerDcRefString = Array.from(new Set(directRefs)).join(', ');
+      }
     }
 
     // Database transaction: create invoice, link challans, create audit log
@@ -367,6 +406,7 @@ export async function createInvoice(req: AuthRequest, res: Response): Promise<vo
           buyersOrderNo: buyersOrderNo || null,
           buyersOrderDate: buyersOrderDate ? new Date(buyersOrderDate) : null,
           dispatchChallanRef: challanRefString || null,
+          customerDcRef: customerDcRefString || null,
           taxableValue,
           cgstRate,
           cgstAmount,

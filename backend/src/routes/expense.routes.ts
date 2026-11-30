@@ -3,6 +3,7 @@ import {
   getPurchases,
   createPurchase,
   updatePurchase,
+  payPurchaseBalance,
   deletePurchase,
   getOtherExpenses,
   createOtherExpense,
@@ -20,6 +21,7 @@ router.get('/summary', authenticate, getExpenseSummary);
 // Purchases
 router.get('/purchases', authenticate, getPurchases);
 router.post('/purchases', authenticate, requireRole([Role.ADMIN, Role.STAFF]), createPurchase);
+router.post('/purchases/:id/pay', authenticate, requireRole([Role.ADMIN, Role.STAFF]), payPurchaseBalance);
 router.put('/purchases/:id', authenticate, requireRole([Role.ADMIN]), updatePurchase);
 router.delete('/purchases/:id', authenticate, requireRole([Role.ADMIN]), deletePurchase);
 

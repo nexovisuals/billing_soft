@@ -304,7 +304,7 @@ export async function getNotifications(req: AuthRequest, res: Response): Promise
         id: `work-${w.id}`,
         type: 'APPROVAL',
         title: 'Production Approval Pending',
-        message: `${w.worker.user.fullName} logged ${Number(w.quantityDone)} pcs for ${w.company.name}`,
+        message: `${w.worker.user.fullName} logged ${Number(w.quantityDone)} pcs${w.company?.name ? ` for ${w.company.name}` : ''}`,
         targetTab: 'workers',
         time: w.workDate,
         severity: 'warning' as const,

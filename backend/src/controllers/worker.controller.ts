@@ -6,8 +6,9 @@ import { AuthRequest } from '../middleware/auth.middleware.js';
 import { ApprovalStatus, Role } from '@prisma/client';
 
 const dailyWorkSchema = z.object({
-  companyId: z.string().min(1, 'Company is required'),
+  companyId: z.string().optional().nullable(),
   materialId: z.string().optional().nullable(),
+  machineNumber: z.string().optional().nullable(),
   description: z.string().min(1, 'Work description is required'),
   drawingNumber: z.string().optional().nullable(),
   partNumber: z.string().optional().nullable(),
@@ -24,6 +25,8 @@ const workerProfileSchema = z.object({
   employeeId: z.string().min(2, 'Employee ID is required'),
   phoneNumber: z.string().optional().nullable(),
   monthlySalary: z.number().min(0, 'Monthly salary cannot be negative'),
+  hasFoodAllowance: z.boolean().optional().default(false),
+  staffType: z.enum(['OPERATOR', 'STAFF']).optional().default('OPERATOR'),
 });
 
 // Worker: Submit daily work
@@ -67,8 +70,9 @@ export async function submitDailyWork(req: AuthRequest, res: Response): Promise<
     const workEntry = await prisma.workerDailyWork.create({
       data: {
         workerId,
-        companyId: data.companyId,
+        companyId: data.companyId || null,
         materialId: data.materialId || null,
+        machineNumber: data.machineNumber || null,
         description: data.description,
         drawingNumber: data.drawingNumber || null,
         partNumber: data.partNumber || null,
@@ -187,7 +191,7 @@ export async function approveDailyWork(req: AuthRequest, res: Response): Promise
           changedBy: req.user?.username || 'admin',
           newValues: {
             workerName: entry.worker.user.fullName,
-            companyName: entry.company.name,
+            companyName: entry.company?.name || 'Material Entry',
             quantityDone: Number(entry.quantityDone),
             quantityScrap: Number(entry.quantityScrap),
           },
@@ -291,7 +295,7 @@ export async function createWorkerProfile(req: AuthRequest, res: Response): Prom
       return;
     }
 
-    const { username, password, fullName, employeeId, phoneNumber, monthlySalary } = validation.data;
+    const { username, password, fullName, employeeId, phoneNumber, monthlySalary, hasFoodAllowance, staffType } = validation.data;
 
     // Check unique username & employeeId
     const existingUser = await prisma.user.findUnique({ where: { username } });
@@ -324,6 +328,8 @@ export async function createWorkerProfile(req: AuthRequest, res: Response): Prom
           employeeId,
           phoneNumber: phoneNumber || null,
           monthlySalary,
+          hasFoodAllowance: Boolean(hasFoodAllowance),
+          staffType: staffType || 'OPERATOR',
         },
         include: {
           user: { select: { id: true, username: true, fullName: true } },
@@ -404,8 +410,9 @@ export async function updateDailyWork(req: AuthRequest, res: Response): Promise<
     const updated = await prisma.workerDailyWork.update({
       where: { id },
       data: {
-        companyId: data.companyId,
+        companyId: data.companyId || null,
         materialId: data.materialId || null,
+        machineNumber: data.machineNumber || null,
         description: data.description,
         drawingNumber: data.drawingNumber || null,
         partNumber: data.partNumber || null,
@@ -438,7 +445,7 @@ export async function deleteDailyWork(req: AuthRequest, res: Response): Promise<
 export async function updateWorkerProfile(req: AuthRequest, res: Response): Promise<void> {
   try {
     const { id } = req.params;
-    const { fullName, phoneNumber, monthlySalary, employeeId, password } = req.body;
+    const { fullName, phoneNumber, monthlySalary, employeeId, password, hasFoodAllowance, staffType } = req.body;
 
     const profile = await prisma.workerProfile.findUnique({
       where: { id },
@@ -469,6 +476,8 @@ export async function updateWorkerProfile(req: AuthRequest, res: Response): Prom
           employeeId: employeeId || profile.employeeId,
           phoneNumber: phoneNumber !== undefined ? phoneNumber : profile.phoneNumber,
           monthlySalary: monthlySalary !== undefined ? Number(monthlySalary) : profile.monthlySalary,
+          hasFoodAllowance: hasFoodAllowance !== undefined ? Boolean(hasFoodAllowance) : profile.hasFoodAllowance,
+          staffType: staffType !== undefined ? staffType : profile.staffType,
         },
       });
     });
@@ -534,12 +543,16 @@ export async function submitWorkerAttendance(req: AuthRequest, res: Response): P
       }
     }
 
-    const { date, status, remarks } = req.body;
+    const { date, status, shiftType, overtimeHours, remarks } = req.body;
     const attDate = date ? new Date(date) : new Date();
     attDate.setHours(0, 0, 0, 0);
 
     const nextDay = new Date(attDate);
     nextDay.setDate(nextDay.getDate() + 1);
+
+    const otHoursNum = Math.max(0, Number(overtimeHours || 0));
+    const resolvedShift = shiftType === 'DOUBLE' ? 'DOUBLE' : 'NORMAL';
+    const isApproved = req.user.role === Role.ADMIN;
 
     const existing = await prisma.dailyAttendance.findFirst({
       where: {
@@ -554,9 +567,11 @@ export async function submitWorkerAttendance(req: AuthRequest, res: Response): P
         where: { id: existing.id },
         data: {
           status: status || 'PRESENT',
+          shiftType: resolvedShift,
+          overtimeHours: otHoursNum,
           remarks: remarks || null,
-          approvalStatus: req.user.role === Role.ADMIN ? ApprovalStatus.APPROVED : ApprovalStatus.PENDING,
-          approvedBy: req.user.role === Role.ADMIN ? req.user.username : null,
+          approvalStatus: isApproved ? ApprovalStatus.APPROVED : ApprovalStatus.PENDING,
+          approvedBy: isApproved ? req.user.username : null,
         },
       });
     } else {
@@ -565,11 +580,84 @@ export async function submitWorkerAttendance(req: AuthRequest, res: Response): P
           workerId,
           date: attDate,
           status: status || 'PRESENT',
+          shiftType: resolvedShift,
+          overtimeHours: otHoursNum,
           remarks: remarks || null,
-          approvalStatus: req.user.role === Role.ADMIN ? ApprovalStatus.APPROVED : ApprovalStatus.PENDING,
-          approvedBy: req.user.role === Role.ADMIN ? req.user.username : null,
+          approvalStatus: isApproved ? ApprovalStatus.APPROVED : ApprovalStatus.PENDING,
+          approvedBy: isApproved ? req.user.username : null,
         },
       });
+    }
+
+    // If overtime hours > 0, also log an OvertimeEntry for that day
+    if (otHoursNum > 0) {
+      const worker = await prisma.workerProfile.findUnique({ where: { id: workerId } });
+      const hourlyFallback = worker && Number(worker.monthlySalary) > 0 ? Number(worker.monthlySalary) / 26 / 8 : 100;
+      const otRate = worker && Number(worker.overtimeRate) > 0 ? Number(worker.overtimeRate) : hourlyFallback;
+      const calculatedAmt = Math.round(otHoursNum * otRate * 100) / 100;
+      await prisma.overtimeEntry.create({
+        data: {
+          workerId,
+          otDate: attDate,
+          hours: otHoursNum,
+          calculatedAmt,
+          status: isApproved ? ApprovalStatus.APPROVED : ApprovalStatus.PENDING,
+          remarks: remarks ? `Daily Attendance OT: ${remarks}` : 'Logged with daily attendance',
+        },
+      });
+    }
+
+    // If admin directly recorded daily attendance, sync monthly Attendance register
+    if (isApproved) {
+      const m = (attDate.getMonth() + 1).toString().padStart(2, '0');
+      const monthYear = `${m}-${attDate.getFullYear()}`;
+      const startMonth = new Date(attDate.getFullYear(), attDate.getMonth(), 1);
+      const endMonth = new Date(attDate.getFullYear(), attDate.getMonth() + 1, 0, 23, 59, 59);
+
+      const approvedDays = await prisma.dailyAttendance.findMany({
+        where: {
+          workerId,
+          approvalStatus: ApprovalStatus.APPROVED,
+          date: { gte: startMonth, lte: endMonth },
+        },
+      });
+
+      let presentDays = 0;
+      let absentDays = 0;
+      for (const d of approvedDays) {
+        if (d.status === 'PRESENT') presentDays += 1;
+        else if (d.status === 'HALF_DAY') {
+          presentDays += 0.5;
+          absentDays += 0.5;
+        } else if (d.status === 'ON_LEAVE') {
+          absentDays += 1;
+        }
+      }
+
+      const existingAtt = await prisma.attendance.findFirst({ where: { workerId, monthYear } });
+      if (existingAtt) {
+        await prisma.attendance.update({
+          where: { id: existingAtt.id },
+          data: {
+            presentDays,
+            absentDays,
+            status: ApprovalStatus.APPROVED,
+            approvedBy: req.user.username,
+          },
+        });
+      } else {
+        await prisma.attendance.create({
+          data: {
+            workerId,
+            monthYear,
+            standardDays: 26,
+            presentDays,
+            absentDays,
+            status: ApprovalStatus.APPROVED,
+            approvedBy: req.user.username,
+          },
+        });
+      }
     }
 
     res.status(200).json({

@@ -7,9 +7,10 @@ import PwaInstallPrompt from './PwaInstallPrompt';
 
 interface LoginViewProps {
   onLoginSuccess: (session: UserSession) => void;
+  notice?: string | null;
 }
 
-export default function LoginView({ onLoginSuccess }: LoginViewProps) {
+export default function LoginView({ onLoginSuccess, notice }: LoginViewProps) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -87,6 +88,17 @@ export default function LoginView({ onLoginSuccess }: LoginViewProps) {
               Enter your credentials to access your workshop dashboard
             </p>
           </div>
+
+          {notice && (
+            <motion.div
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200/80 text-amber-800 text-xs font-medium flex items-center gap-2"
+            >
+              <div className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+              <span>{notice}</span>
+            </motion.div>
+          )}
 
           {error && (
             <motion.div
