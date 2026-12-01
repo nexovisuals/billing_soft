@@ -11,7 +11,9 @@ import {
   XCircle,
   Edit2,
   Trash2,
-  AlertCircle
+  AlertCircle,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import { UserSession } from '../types';
 import SlideOverDrawer from './common/SlideOverDrawer';
@@ -22,6 +24,7 @@ interface UserItem {
   id: string;
   username: string;
   fullName: string;
+  plainPassword?: string | null;
   role: 'ADMIN' | 'STAFF' | 'WORKER';
   isActive: boolean;
   createdAt: string;
@@ -46,6 +49,9 @@ export const UserManager: React.FC<UserManagerProps> = ({ session }) => {
   const [roleFilter, setRoleFilter] = useState<'ALL' | 'ADMIN' | 'STAFF' | 'WORKER'>('ALL');
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserItem | null>(null);
+  const [viewingUser, setViewingUser] = useState<UserItem | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showViewPassword, setShowViewPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -396,7 +402,20 @@ export const UserManager: React.FC<UserManagerProps> = ({ session }) => {
                       <td className="py-3.5 px-4 text-left whitespace-nowrap">
                         <div className="flex items-center gap-1.5 justify-start">
                           <button
-                            onClick={() => handleOpenEdit(user)}
+                            onClick={() => {
+                              setViewingUser(user);
+                              setShowViewPassword(false);
+                            }}
+                            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                            title="View Details"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => {
+                              setShowPassword(false);
+                              handleOpenEdit(user);
+                            }}
                             className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
                             title="Edit User & Permissions"
                           >
@@ -496,6 +515,8 @@ export const UserManager: React.FC<UserManagerProps> = ({ session }) => {
               </label>
               <input
                 type="text"
+                name="user-new-login-id"
+                autoComplete="off"
                 required
                 disabled={!!editingUser}
                 value={formUsername}
@@ -525,17 +546,27 @@ export const UserManager: React.FC<UserManagerProps> = ({ session }) => {
           {/* Password */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center justify-between">
-              <span>{editingUser ? 'Reset Password (Leave blank to keep current)' : 'Password *'}</span>
+              <span>{editingUser ? 'New Password (Leave blank to keep current)' : 'Password *'}</span>
               <span className="text-[10px] text-slate-400 font-normal">Min 6 characters</span>
             </label>
             <div className="relative">
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
+                name="user-new-login-secret"
+                autoComplete="new-password"
                 required={!editingUser}
                 value={formPassword}
                 onChange={(e) => setFormPassword(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 bg-white focus:border-slate-300 outline-none transition-colors"
+                className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 bg-white focus:border-slate-300 outline-none transition-colors"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors"
+                title={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 
@@ -635,6 +666,116 @@ export const UserManager: React.FC<UserManagerProps> = ({ session }) => {
             </div>
           )}
         </form>
+      </SlideOverDrawer>
+
+      {/* View Staff / User Details Drawer */}
+      <SlideOverDrawer
+        isOpen={!!viewingUser}
+        onClose={() => {
+          setViewingUser(null);
+          setShowViewPassword(false);
+        }}
+        title={viewingUser ? viewingUser.fullName : 'User Details'}
+        subtitle={viewingUser ? `@${viewingUser.username}` : ''}
+        badge={viewingUser?.role || 'USER'}
+        footer={
+          <div className="flex items-center gap-2 w-full justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setViewingUser(null);
+                setShowViewPassword(false);
+              }}
+              className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Close
+            </button>
+            {viewingUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingUser;
+                  setViewingUser(null);
+                  setShowViewPassword(false);
+                  setShowPassword(false);
+                  handleOpenEdit(target);
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+              >
+                Edit Account
+              </button>
+            )}
+          </div>
+        }
+      >
+        {viewingUser && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+              <div>
+                <span className="text-[10px] font-semibold text-slate-500 uppercase block">Full Name</span>
+                <span className="font-semibold text-slate-900 text-sm">{viewingUser.fullName}</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-semibold text-slate-500 uppercase block">Username</span>
+                <span className="font-mono font-semibold text-slate-900">@{viewingUser.username}</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-semibold text-slate-500 uppercase block">Role</span>
+                <span className="font-semibold text-slate-800">{viewingUser.role}</span>
+              </div>
+              <div>
+                <span className="text-[10px] font-semibold text-slate-500 uppercase block">Status</span>
+                <span className={`font-semibold ${viewingUser.isActive ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {viewingUser.isActive ? 'Active' : 'Inactive'}
+                </span>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-white border border-slate-200 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-semibold text-slate-500 uppercase block mb-0.5">Password</span>
+                <span className="font-mono font-semibold text-slate-900 text-sm">
+                  {showViewPassword
+                    ? (viewingUser.plainPassword || 'Not recorded (reset password to update)')
+                    : '••••••••'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowViewPassword((prev) => !prev)}
+                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors"
+                title={showViewPassword ? 'Hide password' : 'Show password'}
+              >
+                {showViewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+
+            {viewingUser.workerProfile && (
+              <div className="grid grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200">
+                <div>
+                  <span className="text-[10px] font-semibold text-slate-500 uppercase block">Employee ID</span>
+                  <span className="font-mono font-semibold text-slate-900">{viewingUser.workerProfile.employeeId}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-semibold text-slate-500 uppercase block">Phone</span>
+                  <span className="font-semibold text-slate-900">{viewingUser.workerProfile.phoneNumber || '—'}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-semibold text-slate-500 uppercase block">Base Salary</span>
+                  <span className="font-semibold text-slate-900">
+                    ₹{Number(viewingUser.workerProfile.monthlySalary || 0).toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] font-semibold text-slate-500 uppercase block">Overtime / Shift</span>
+                  <span className="font-semibold text-slate-900">
+                    ₹{Number(viewingUser.workerProfile.overtimeRate || 0)}/hr • ₹{Number(viewingUser.workerProfile.extraShiftRate || 0)}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </SlideOverDrawer>
     </div>
   );

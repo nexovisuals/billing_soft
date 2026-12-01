@@ -441,8 +441,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
 
   const handleExport = () => {
     if (selectedReport === 'invoices') {
-      const headers = ['Invoice No', 'Date', 'Customer Company', 'Your DC Ref', 'Customer DC Ref', 'Taxable Value', 'GST Amount', 'Total Amount', 'Paid', 'Balance Due', 'Status'];
-      const rows = filteredInvoices.map((inv) => [
+      const headers = ['S.No', 'Invoice No', 'Date', 'Customer Company', 'Your DC Ref', 'Customer DC Ref', 'Taxable Value', 'GST Amount', 'Total Amount', 'Paid', 'Balance Due'];
+      const rows = filteredInvoices.map((inv, idx) => [
+        idx + 1,
         inv.invoiceNumber,
         new Date(inv.invoiceDate).toLocaleDateString('en-GB'),
         inv.company?.name || 'N/A',
@@ -453,12 +454,12 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         Number(inv.totalAmount || 0).toFixed(2),
         Number(inv.paidAmount || 0).toFixed(2),
         Number(inv.balanceDue || 0).toFixed(2),
-        inv.status,
       ]);
       exportToCSV('SVT_Invoices_GST_Report', headers, rows);
     } else if (selectedReport === 'payments') {
-      const headers = ['Date', 'Customer Company', 'Payment Mode', 'Reference No', 'Linked Invoice', 'Amount (₹)', 'Credit (₹)', 'Debit (₹)', 'Invoice Balance Due (₹)'];
-      const rows = filteredPayments.map((p) => [
+      const headers = ['S.No', 'Date', 'Customer Company', 'Payment Mode', 'Reference No', 'Linked Invoice', 'Amount (₹)', 'Credit (₹)', 'Debit (₹)', 'Invoice Balance Due (₹)'];
+      const rows = filteredPayments.map((p, idx) => [
+        idx + 1,
         new Date(p.paymentDate).toLocaleDateString('en-GB'),
         p.company?.name || 'N/A',
         p.paymentMode,
@@ -471,32 +472,32 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
       ]);
       exportToCSV('SVT_Customer_Payments_Report', headers, rows);
     } else if (selectedReport === 'dcs') {
-      const headers = ['DC Number', 'Date', 'Customer Company', 'Material & Qty', 'Customer DC(s)', 'E-Way Bill', 'Status'];
-      const rows = filteredDCs.map((dc) => {
+      const headers = ['S.No', 'DC Number', 'Date', 'Customer Company', 'Material & Qty', 'Customer DC(s)', 'E-Way Bill'];
+      const rows = filteredDCs.map((dc, idx) => {
         const custDc = dc.allocations && dc.allocations.length > 0
           ? dc.allocations.map((a: any) => `${a.receipt?.customerDcNo} (${a.allocatedQty})`).join(', ')
           : (dc.customerDcRef || '—');
         const matQty = (dc.items || []).map((it: any) => `${it.description} (${it.quantity} ${it.uom})`).join(', ');
         return [
-          `DC #${String(dc.dcNumber).padStart(3, '0')}`,
+          idx + 1,
+          String(dc.dcNumber).padStart(3, '0'),
           new Date(dc.dcDate).toLocaleDateString('en-GB'),
           dc.company?.name || 'N/A',
           matQty || '—',
           custDc,
           dc.ewayBillNumber || '—',
-          dc.status,
         ];
       });
       exportToCSV('SVT_Delivery_Challan_Report', headers, rows);
     } else if (selectedReport === 'stock') {
       if (stockReportMode === 'customer_dc') {
-        const headers = ['Date', 'Customer DC No', 'Customer Company', 'Material', 'Received Qty', 'Used Qty', 'Remaining Qty', 'Status'];
-        const rows = filteredStockReceipts.map((r) => {
+        const headers = ['S.No', 'Date', 'Customer DC No', 'Customer Company', 'Material', 'Received Qty', 'Used Qty', 'Remaining Qty'];
+        const rows = filteredStockReceipts.map((r, idx) => {
           const rec = Number(r.quantity || 0);
           const used = Number(r.consumedQty || 0);
           const rem = Math.max(0, rec - used);
-          const status = rem <= 0 ? 'Completed' : used > 0 ? 'In Progress' : 'Open';
           return [
+            idx + 1,
             new Date(r.receiptDate || r.createdAt).toLocaleDateString('en-GB'),
             r.customerDcNo,
             r.company?.name || '—',
@@ -504,13 +505,13 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
             `${rec} ${r.uom || 'nos'}`,
             `${used} ${r.uom || 'nos'}`,
             `${rem} ${r.uom || 'nos'}`,
-            status,
           ];
         });
         exportToCSV('SVT_Customer_DC_Stock_Report', headers, rows);
       } else {
-        const headers = ['Date', 'Customer Company', 'Product / Material', 'Movement Type', 'Qty In', 'Qty Out', 'Balance'];
-        const rows = filteredStock.map((s) => [
+        const headers = ['S.No', 'Date', 'Customer Company', 'Product / Material', 'Movement Type', 'Qty In', 'Qty Out', 'Balance'];
+        const rows = filteredStock.map((s, idx) => [
+          idx + 1,
           new Date(s.transactionDate || s.createdAt).toLocaleDateString('en-GB'),
           s.company?.name || '—',
           s.material?.productName || 'Raw Material',
@@ -522,8 +523,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         exportToCSV('SVT_Customer_Stock_Report', headers, rows);
       }
     } else if (selectedReport === 'purchases') {
-      const headers = ['Date', 'Item Description', 'Category', 'Quantity', 'Unit Price', 'Total Amount', 'Bill No'];
-      const rows = filteredPurchases.map((p) => [
+      const headers = ['S.No', 'Date', 'Item Description', 'Category', 'Quantity', 'Unit Price', 'Total Amount', 'Bill No'];
+      const rows = filteredPurchases.map((p, idx) => [
+        idx + 1,
         new Date(p.purchaseDate || p.createdAt).toLocaleDateString('en-GB'),
         p.itemName,
         p.category,
@@ -534,8 +536,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
       ]);
       exportToCSV('SVT_Workshop_Purchases_Report', headers, rows);
     } else if (selectedReport === 'expenses') {
-      const headers = ['Date', 'Category', 'Description', 'Amount', 'Payment Mode', 'Reference No'];
-      const rows = filteredExpenses.map((e) => [
+      const headers = ['S.No', 'Date', 'Category', 'Description', 'Amount', 'Payment Mode', 'Reference No'];
+      const rows = filteredExpenses.map((e, idx) => [
+        idx + 1,
         new Date(e.expenseDate || e.createdAt).toLocaleDateString('en-GB'),
         e.category,
         e.description,
@@ -545,8 +548,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
       ]);
       exportToCSV('SVT_Operating_Expenses_Report', headers, rows);
     } else if (selectedReport === 'production') {
-      const headers = ['Date', 'Worker Name', 'Company', 'Work Description', 'Finished Qty', 'Scrap Qty', 'Hours', 'Status'];
-      const rows = filteredProduction.map((log) => [
+      const headers = ['S.No', 'Date', 'Worker Name', 'Company', 'Work Description', 'Finished Qty', 'Scrap Qty', 'Hours'];
+      const rows = filteredProduction.map((log, idx) => [
+        idx + 1,
         new Date(log.workDate).toLocaleDateString('en-GB'),
         log.worker?.user?.fullName || 'Worker',
         log.company?.name || '—',
@@ -554,12 +558,12 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         log.quantityDone,
         log.quantityScrap || 0,
         log.workingHours || '—',
-        log.status,
       ]);
       exportToCSV('SVT_Daily_Production_Report', headers, rows);
     } else if (selectedReport === 'salary') {
-      const headers = ['Month', 'Worker Name', 'Employee ID', 'Base Salary', 'Absence Deduct', 'Overtime Pay', 'Extra Shifts', 'Net Salary', 'Status'];
-      const rows = filteredSalaries.map((sal) => [
+      const headers = ['S.No', 'Month', 'Worker Name', 'Employee ID', 'Base Salary', 'Absence Deduct', 'Overtime Pay', 'Extra Shifts', 'Net Salary'];
+      const rows = filteredSalaries.map((sal, idx) => [
+        idx + 1,
         sal.monthYear,
         sal.worker?.user?.fullName || 'Worker',
         sal.worker?.employeeId || '—',
@@ -568,7 +572,6 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         Number(sal.approvedOtAmt || 0).toFixed(2),
         Number(sal.approvedShiftAmt || 0).toFixed(2),
         Number(sal.netSalary || 0).toFixed(2),
-        sal.isPaid ? 'PAID' : 'PENDING',
       ]);
       exportToCSV('SVT_Salary_Payroll_Report', headers, rows);
     }
@@ -647,8 +650,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
 
     if (selectedReport === 'invoices') {
       fileName = 'SVT_Invoices_GST_Report.pdf';
-      headers = ['Invoice No', 'Date', 'Customer Company', 'Your DC Ref', 'Customer DC Ref', 'Taxable (Rs)', 'GST (Rs)', 'Total (Rs)', 'Paid (Rs)', 'Balance (Rs)', 'Status'];
-      body = filteredInvoices.map((inv) => [
+      headers = ['S.No', 'Invoice No', 'Date', 'Customer Company', 'Your DC Ref', 'Customer DC Ref', 'Taxable (Rs)', 'GST (Rs)', 'Total (Rs)', 'Paid (Rs)', 'Balance (Rs)'];
+      body = filteredInvoices.map((inv, idx) => [
+        idx + 1,
         inv.invoiceNumber,
         new Date(inv.invoiceDate).toLocaleDateString('en-IN'),
         inv.company?.name || 'N/A',
@@ -659,20 +663,19 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         Number(inv.totalAmount || 0).toFixed(2),
         Number(inv.paidAmount || 0).toFixed(2),
         Number(inv.balanceDue || 0).toFixed(2),
-        inv.status,
       ]);
       const totAmt = filteredInvoices.reduce((a, b) => a + Number(b.totalAmount || 0), 0);
       const totBal = filteredInvoices.reduce((a, b) => a + Number(b.balanceDue || 0), 0);
-      foot = [['', '', '', '', 'Totals', '', '', totAmt.toFixed(2), '', totBal.toFixed(2), '']];
+      foot = [['', '', '', '', '', 'Totals', '', '', totAmt.toFixed(2), '', totBal.toFixed(2)]];
     } else if (selectedReport === 'payments') {
       fileName = 'SVT_Customer_Payments_Report.pdf';
-      headers = ['Date', 'Customer Company', 'Linked Invoice', 'Mode', 'Reference No', 'Amount (Rs)', 'Credit (Rs)', 'Debit (Rs)', 'Balance Due (Rs)'];
+      headers = ['S.No', 'Date', 'Customer Company', 'Linked Invoice', 'Mode', 'Reference No', 'Amount (Rs)', 'Credit (Rs)', 'Debit (Rs)', 'Balance Due (Rs)'];
       let sumAmt = 0;
       let sumCr = 0;
       let sumDr = 0;
       const seenInvs = new Set<string>();
       let sumBal = 0;
-      body = filteredPayments.map((p) => {
+      body = filteredPayments.map((p, idx) => {
         const a = p.paymentMode !== 'Credit Note' && p.paymentMode !== 'Debit Note' ? Number(p.amount || 0) : 0;
         const c = Number(p.creditAmount || 0) + (p.paymentMode === 'Credit Note' ? Number(p.amount || 0) : 0);
         const d = Number(p.debitAmount || 0) + (p.paymentMode === 'Debit Note' ? Number(p.amount || 0) : 0);
@@ -684,6 +687,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
           sumBal += Number(p.invoice.balanceDue || 0);
         }
         return [
+          idx + 1,
           new Date(p.paymentDate).toLocaleDateString('en-IN'),
           p.company?.name || 'N/A',
           p.invoice?.invoiceNumber || 'Advance',
@@ -695,35 +699,35 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
           p.invoice ? Number(p.invoice.balanceDue || 0).toFixed(2) : '—',
         ];
       });
-      foot = [['', '', '', '', 'Totals', sumAmt.toFixed(2), sumCr.toFixed(2), sumDr.toFixed(2), sumBal.toFixed(2)]];
+      foot = [['', '', '', '', '', 'Totals', sumAmt.toFixed(2), sumCr.toFixed(2), sumDr.toFixed(2), sumBal.toFixed(2)]];
     } else if (selectedReport === 'dcs') {
       fileName = 'SVT_Delivery_Challan_Report.pdf';
-      headers = ['DC No', 'Date', 'Customer Company', 'Material & Qty', 'Customer DC(s)', 'E-Way Bill', 'Status'];
-      body = filteredDCs.map((dc) => {
+      headers = ['S.No', 'DC No', 'Date', 'Customer Company', 'Material & Qty', 'Customer DC(s)', 'E-Way Bill'];
+      body = filteredDCs.map((dc, idx) => {
         const custDc = dc.allocations && dc.allocations.length > 0
           ? dc.allocations.map((a: any) => `${a.receipt?.customerDcNo} (${a.allocatedQty})`).join(', ')
           : (dc.customerDcRef || '—');
         const matQty = (dc.items || []).map((it: any) => `${it.description} (${it.quantity} ${it.uom})`).join(', ');
         return [
-          `DC #${String(dc.dcNumber).padStart(3, '0')}`,
+          idx + 1,
+          String(dc.dcNumber).padStart(3, '0'),
           new Date(dc.dcDate).toLocaleDateString('en-IN'),
           dc.company?.name || 'N/A',
           matQty || '—',
           custDc,
           dc.ewayBillNumber || '—',
-          dc.status,
         ];
       });
     } else if (selectedReport === 'stock') {
       if (stockReportMode === 'customer_dc') {
         fileName = 'SVT_Customer_DC_Stock_Report.pdf';
-        headers = ['Date', 'Customer DC No', 'Customer Company', 'Material', 'Received', 'Used', 'Remaining', 'Status'];
-        body = filteredStockReceipts.map((r) => {
+        headers = ['S.No', 'Date', 'Customer DC No', 'Customer Company', 'Material', 'Received', 'Used', 'Remaining'];
+        body = filteredStockReceipts.map((r, idx) => {
           const rec = Number(r.quantity || 0);
           const used = Number(r.consumedQty || 0);
           const rem = Math.max(0, rec - used);
-          const status = rem <= 0 ? 'Completed' : used > 0 ? 'In Progress' : 'Open';
           return [
+            idx + 1,
             new Date(r.receiptDate || r.createdAt).toLocaleDateString('en-IN'),
             r.customerDcNo,
             r.company?.name || '—',
@@ -731,13 +735,13 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
             `${rec} ${r.uom || 'nos'}`,
             `${used} ${r.uom || 'nos'}`,
             `${rem} ${r.uom || 'nos'}`,
-            status,
           ];
         });
       } else {
         fileName = 'SVT_Customer_Stock_Report.pdf';
-        headers = ['Date', 'Customer Company', 'Product / Material', 'Movement Type', 'Qty In', 'Qty Out', 'Balance'];
-        body = filteredStock.map((s) => [
+        headers = ['S.No', 'Date', 'Customer Company', 'Product / Material', 'Movement Type', 'Qty In', 'Qty Out', 'Balance'];
+        body = filteredStock.map((s, idx) => [
+          idx + 1,
           new Date(s.transactionDate || s.createdAt).toLocaleDateString('en-IN'),
           s.company?.name || '—',
           s.material?.productName || 'Raw Material',
@@ -749,8 +753,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
       }
     } else if (selectedReport === 'purchases') {
       fileName = 'SVT_Workshop_Purchases_Report.pdf';
-      headers = ['Date', 'Item Description', 'Category', 'Quantity', 'Unit Price (Rs)', 'Total (Rs)', 'Invoice No'];
-      body = filteredPurchases.map((p) => [
+      headers = ['S.No', 'Date', 'Item Description', 'Category', 'Quantity', 'Unit Price (Rs)', 'Total (Rs)', 'Invoice No'];
+      body = filteredPurchases.map((p, idx) => [
+        idx + 1,
         new Date(p.purchaseDate || p.createdAt).toLocaleDateString('en-IN'),
         p.itemName,
         p.category,
@@ -761,8 +766,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
       ]);
     } else if (selectedReport === 'expenses') {
       fileName = 'SVT_Operating_Expenses_Report.pdf';
-      headers = ['Date', 'Category', 'Description', 'Amount (Rs)', 'Payment Mode', 'Reference No'];
-      body = filteredExpenses.map((e) => [
+      headers = ['S.No', 'Date', 'Category', 'Description', 'Amount (Rs)', 'Payment Mode', 'Reference No'];
+      body = filteredExpenses.map((e, idx) => [
+        idx + 1,
         new Date(e.expenseDate || e.createdAt).toLocaleDateString('en-IN'),
         e.category,
         e.description,
@@ -772,8 +778,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
       ]);
     } else if (selectedReport === 'production') {
       fileName = 'SVT_Daily_Production_Report.pdf';
-      headers = ['Date', 'Worker Name', 'Machine No', 'Material', 'Work Description', 'Finished', 'Scrap', 'Hours', 'Status'];
-      body = filteredProduction.map((log) => [
+      headers = ['S.No', 'Date', 'Worker Name', 'Machine No', 'Material', 'Work Description', 'Finished', 'Scrap', 'Hours'];
+      body = filteredProduction.map((log, idx) => [
+        idx + 1,
         new Date(log.workDate).toLocaleDateString('en-IN'),
         log.worker?.user?.fullName || 'Worker',
         log.machineNumber || '—',
@@ -782,12 +789,12 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         log.quantityDone,
         log.quantityScrap || 0,
         log.workingHours || '—',
-        log.status,
       ]);
     } else if (selectedReport === 'salary') {
       fileName = 'SVT_Salary_Payroll_Report.pdf';
-      headers = ['Month', 'Worker Name', 'ID', 'Base (Rs)', 'Deduct (Rs)', 'OT (Rs)', 'Shifts (Rs)', 'Food (Rs)', 'Net (Rs)', 'Status'];
-      body = filteredSalaries.map((sal) => [
+      headers = ['S.No', 'Month', 'Worker Name', 'ID', 'Base (Rs)', 'Deduct (Rs)', 'OT (Rs)', 'Shifts (Rs)', 'Food (Rs)', 'Net (Rs)'];
+      body = filteredSalaries.map((sal, idx) => [
+        idx + 1,
         sal.monthYear,
         sal.worker?.user?.fullName || 'Worker',
         sal.worker?.employeeId || '—',
@@ -797,7 +804,6 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
         Number(sal.approvedShiftAmt || 0).toFixed(2),
         Number(sal.foodAllowance || 0).toFixed(2),
         Number(sal.netSalary || 0).toFixed(2),
-        sal.isPaid ? 'PAID' : 'PENDING',
       ]);
     }
 
@@ -1114,6 +1120,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                 <tr>
+                  <th className="py-3 px-4">S.No</th>
                   <th className="py-3 px-4">Invoice No</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Customer Company</th>
@@ -1124,7 +1131,6 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                   <th className="py-3 px-4 text-right">Grand Total</th>
                   <th className="py-3 px-4 text-right">Paid</th>
                   <th className="py-3 px-4 text-right">Balance Due</th>
-                  <th className="py-3 px-4 text-center">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1135,8 +1141,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                     </td>
                   </tr>
                 ) : (
-                  paginate(filteredInvoices).map((inv) => (
+                  paginate(filteredInvoices).map((inv, idx) => (
                     <tr key={inv.id} className="hover:bg-slate-50/60">
+                      <td className="py-3 px-4 text-slate-500 font-mono">{(reportPage - 1) * reportPageSize + idx + 1}</td>
                       <td className="py-3 px-4 font-mono font-semibold text-slate-900">{inv.invoiceNumber}</td>
                       <td className="py-3 px-4 text-slate-600">{new Date(inv.invoiceDate).toLocaleDateString('en-IN')}</td>
                       <td className="py-3 px-4 font-medium text-slate-900">{inv.company?.name || '—'}</td>
@@ -1147,26 +1154,18 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                       <td className="py-3 px-4 text-right font-semibold text-slate-900 font-mono">₹{Number(inv.totalAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                       <td className="py-3 px-4 text-right text-emerald-700 font-medium font-mono">₹{Number(inv.paidAmount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                       <td className="py-3 px-4 text-right font-semibold font-mono text-rose-700">₹{Number(inv.balanceDue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-center">
-                        <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                          inv.status === 'PAID' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : inv.status === 'PARTIALLY_PAID' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-rose-50 text-rose-700 border-rose-200'
-                        }`}>
-                          {inv.status}
-                        </span>
-                      </td>
                     </tr>
                   ))
                 )}
               </tbody>
               <tfoot className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-900 text-xs">
                 <tr>
-                  <td colSpan={5} className="py-3 px-4 text-right">Totals:</td>
+                  <td colSpan={6} className="py-3 px-4 text-right">Totals:</td>
                   <td className="py-3 px-4 text-right font-mono">₹{filteredInvoices.reduce((acc, i) => acc + Number(i.taxableValue || i.taxableAmount || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                   <td className="py-3 px-4 text-right font-mono">₹{filteredInvoices.reduce((acc, i) => acc + (Number(i.cgstAmount || 0) + Number(i.sgstAmount || 0) + Number(i.igstAmount || 0)), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                   <td className="py-3 px-4 text-right font-mono">₹{filteredInvoices.reduce((acc, i) => acc + Number(i.totalAmount || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                   <td className="py-3 px-4 text-right font-mono text-emerald-700">₹{filteredInvoices.reduce((acc, i) => acc + Number(i.paidAmount || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                   <td className="py-3 px-4 text-right font-mono text-rose-700">₹{filteredInvoices.reduce((acc, i) => acc + Number(i.balanceDue || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                  <td></td>
                 </tr>
               </tfoot>
             </table>
@@ -1207,6 +1206,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                 <table className="w-full text-left text-xs text-slate-700">
                   <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                     <tr>
+                      <th className="py-3 px-4">S.No</th>
                       <th className="py-3 px-4">Date</th>
                       <th className="py-3 px-4">Customer Company</th>
                       <th className="py-3 px-4">Linked Invoice</th>
@@ -1221,17 +1221,18 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                   <tbody className="divide-y divide-slate-100">
                     {filteredPayments.length === 0 ? (
                       <tr>
-                        <td colSpan={9} className="py-10 text-center text-slate-400">
+                        <td colSpan={10} className="py-10 text-center text-slate-400">
                           No payment records found.
                         </td>
                       </tr>
                     ) : (
-                      paginate(filteredPayments).map((p) => {
+                      paginate(filteredPayments).map((p, idx) => {
                         const rowAmount = p.paymentMode !== 'Credit Note' && p.paymentMode !== 'Debit Note' ? Number(p.amount || 0) : 0;
                         const rowCredit = Number(p.creditAmount || 0) + (p.paymentMode === 'Credit Note' ? Number(p.amount || 0) : 0);
                         const rowDebit = Number(p.debitAmount || 0) + (p.paymentMode === 'Debit Note' ? Number(p.amount || 0) : 0);
                         return (
                           <tr key={p.id} className="hover:bg-slate-50/60">
+                            <td className="py-3 px-4 text-slate-500 font-mono">{(reportPage - 1) * reportPageSize + idx + 1}</td>
                             <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                               {new Date(p.paymentDate).toLocaleDateString('en-IN')}
                             </td>
@@ -1266,11 +1267,6 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                                   }
                                 >
                                   ₹{Number(p.invoice.balanceDue || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                                  {Number(p.invoice.balanceDue || 0) <= 0 && (
-                                    <span className="ml-1 text-[10px] text-emerald-600 font-bold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-                                      Paid
-                                    </span>
-                                  )}
                                 </span>
                               ) : (
                                 <span className="text-slate-400">—</span>
@@ -1283,7 +1279,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                   </tbody>
                   <tfoot className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-900 text-xs">
                     <tr>
-                      <td colSpan={5} className="py-2.5 px-4 text-right text-slate-600">
+                      <td colSpan={6} className="py-2.5 px-4 text-right text-slate-600">
                         Totals:
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono text-emerald-700 font-bold">
@@ -1296,11 +1292,11 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                         ₹{debitTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono text-rose-700 font-bold">
-                        ₹{totalLinkedBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })} Due
+                        ₹{totalLinkedBalance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>
                     </tr>
                     <tr className="border-t border-slate-300 bg-slate-100 font-bold">
-                      <td colSpan={5} className="py-3 px-4 text-right">
+                      <td colSpan={6} className="py-3 px-4 text-right">
                         Net Settled (Collections + Credit − Debit):
                       </td>
                       <td colSpan={3} className="py-3 px-4 text-right font-mono text-slate-900 font-bold">
@@ -1324,13 +1320,13 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                 <tr>
+                  <th className="py-3 px-4">S.No</th>
                   <th className="py-3 px-4">DC No</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Customer Company</th>
                   <th className="py-3 px-4">Material & Qty</th>
                   <th className="py-3 px-4">Customer DC(s)</th>
                   <th className="py-3 px-4">E-Way Bill</th>
-                  <th className="py-3 px-4 text-center">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1341,26 +1337,20 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                     </td>
                   </tr>
                 ) : (
-                  paginate(filteredDCs).map((dc) => {
+                  paginate(filteredDCs).map((dc, idx) => {
                     const custDc = dc.allocations && dc.allocations.length > 0
                       ? dc.allocations.map((a: any) => `${a.receipt?.customerDcNo} (${Number(a.allocatedQty)})`).join(', ')
                       : (dc.customerDcRef || '—');
                     const matQty = (dc.items || []).map((it: any) => `${it.description} (${it.quantity} ${it.uom})`).join(', ');
                     return (
                       <tr key={dc.id} className="hover:bg-slate-50/60">
-                        <td className="py-3 px-4 font-mono font-bold text-slate-900">DC #{String(dc.dcNumber).padStart(3, '0')}</td>
+                        <td className="py-3 px-4 text-slate-500 font-mono">{(reportPage - 1) * reportPageSize + idx + 1}</td>
+                        <td className="py-3 px-4 font-mono font-bold text-slate-900">{String(dc.dcNumber).padStart(3, '0')}</td>
                         <td className="py-3 px-4 text-slate-600">{new Date(dc.dcDate).toLocaleDateString('en-IN')}</td>
                         <td className="py-3 px-4 font-semibold text-slate-900">{dc.company?.name || '—'}</td>
                         <td className="py-3 px-4 text-slate-700">{matQty || '—'}</td>
                         <td className="py-3 px-4 font-mono text-indigo-700">{custDc}</td>
                         <td className="py-3 px-4 font-mono text-slate-600">{dc.ewayBillNumber || '—'}</td>
-                        <td className="py-3 px-4 text-center">
-                          <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                            dc.status === 'INVOICED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'
-                          }`}>
-                            {dc.status === 'INVOICED' ? 'Invoiced' : 'Pending Invoicing'}
-                          </span>
-                        </td>
                       </tr>
                     );
                   })
@@ -1406,6 +1396,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                 <table className="w-full text-left text-xs text-slate-700">
                   <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                     <tr>
+                      <th className="py-3 px-4">S.No</th>
                       <th className="py-3 px-4">Receipt Date</th>
                       <th className="py-3 px-4">Customer DC No</th>
                       <th className="py-3 px-4">Customer Company</th>
@@ -1414,7 +1405,6 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                       <th className="py-3 px-4 text-right">Used Qty</th>
                       <th className="py-3 px-4 text-right">Remaining Qty</th>
                       <th className="py-3 px-4">Outward DCs</th>
-                      <th className="py-3 px-4 text-center">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1425,16 +1415,16 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                         </td>
                       </tr>
                     ) : (
-                      paginate(filteredStockReceipts).map((r) => {
+                      paginate(filteredStockReceipts).map((r, idx) => {
                         const rec = Number(r.quantity || 0);
                         const used = Number(r.consumedQty || 0);
                         const rem = Math.max(0, rec - used);
-                        const status = rem <= 0 ? 'Completed' : used > 0 ? 'In Progress' : 'Open';
                         const linkedDcs = (r.allocations || [])
-                          .map((a: any) => `DC #${String(a.dc?.dcNumber || '').padStart(3, '0')} (${Number(a.allocatedQty)})`)
+                          .map((a: any) => `${String(a.dc?.dcNumber || '').padStart(3, '0')} (${Number(a.allocatedQty)})`)
                           .join(', ');
                         return (
                           <tr key={r.id} className="hover:bg-slate-50/60">
+                            <td className="py-3 px-4 text-slate-500 font-mono">{(reportPage - 1) * reportPageSize + idx + 1}</td>
                             <td className="py-3 px-4 text-slate-600 whitespace-nowrap">{new Date(r.receiptDate || r.createdAt).toLocaleDateString('en-IN')}</td>
                             <td className="py-3 px-4 font-mono font-bold text-slate-900 whitespace-nowrap">{r.customerDcNo}</td>
                             <td className="py-3 px-4 font-semibold text-slate-900">{r.company?.name || '—'}</td>
@@ -1443,17 +1433,6 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                             <td className="py-3 px-4 text-right font-mono text-amber-700">{used} {r.uom || 'nos'}</td>
                             <td className="py-3 px-4 text-right font-mono font-bold text-emerald-700">{rem} {r.uom || 'nos'}</td>
                             <td className="py-3 px-4 font-mono text-[11px] text-slate-600">{linkedDcs || '—'}</td>
-                            <td className="py-3 px-4 text-center">
-                              <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                                status === 'Completed'
-                                  ? 'bg-slate-100 text-slate-600 border-slate-200'
-                                  : status === 'In Progress'
-                                  ? 'bg-amber-50 text-amber-700 border-amber-200'
-                                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                              }`}>
-                                {status}
-                              </span>
-                            </td>
                           </tr>
                         );
                       })
@@ -1469,6 +1448,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                 <table className="w-full text-left text-xs text-slate-700">
                   <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                     <tr>
+                      <th className="py-3 px-4">S.No</th>
                       <th className="py-3 px-4">Date</th>
                       <th className="py-3 px-4">Customer Company</th>
                       <th className="py-3 px-4">Product / Material</th>
@@ -1481,16 +1461,17 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                   <tbody className="divide-y divide-slate-100">
                     {filteredStock.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="py-10 text-center text-slate-400">
+                        <td colSpan={8} className="py-10 text-center text-slate-400">
                           No stock movement entries found.
                         </td>
                       </tr>
                     ) : (
-                      paginate(filteredStock).map((s) => {
+                      paginate(filteredStock).map((s, idx) => {
                         const match = (s.remarks || '').match(/(?:\[|\(|\s)(kg|nos|pcs|sets|meters|tonnes)(?:\]|\)|\s|$)/i);
                         const uom = match ? ` ${match[1].toLowerCase()}` : '';
                         return (
                           <tr key={s.id} className="hover:bg-slate-50/60">
+                            <td className="py-3 px-4 text-slate-500 font-mono">{(reportPage - 1) * reportPageSize + idx + 1}</td>
                             <td className="py-3 px-4 text-slate-600">{new Date(s.transactionDate || s.createdAt).toLocaleDateString('en-IN')}</td>
                             <td className="py-3 px-4 font-semibold text-slate-900">{s.company?.name || '—'}</td>
                             <td className="py-3 px-4">{s.material?.productName || 'Customer Raw Material'}</td>
@@ -1524,6 +1505,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                 <tr>
+                  <th className="py-3 px-4">S.No</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Item Description</th>
                   <th className="py-3 px-4">Category</th>
@@ -1536,13 +1518,14 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               <tbody className="divide-y divide-slate-100">
                 {filteredPurchases.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-slate-400">
+                    <td colSpan={8} className="py-10 text-center text-slate-400">
                       No workshop purchases found.
                     </td>
                   </tr>
                 ) : (
-                  paginate(filteredPurchases).map((p) => (
+                  paginate(filteredPurchases).map((p, idx) => (
                     <tr key={p.id} className="hover:bg-slate-50/60">
+                      <td className="py-3 px-4 text-slate-500 font-mono">{(reportPage - 1) * reportPageSize + idx + 1}</td>
                       <td className="py-3 px-4 text-slate-600">{new Date(p.purchaseDate || p.createdAt).toLocaleDateString('en-IN')}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900">{p.itemName}</td>
                       <td className="py-3 px-4 text-slate-600">{p.category}</td>
@@ -1556,7 +1539,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               </tbody>
               <tfoot className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-900 text-xs">
                 <tr>
-                  <td colSpan={5} className="py-3 px-4 text-right">Total Purchases:</td>
+                  <td colSpan={6} className="py-3 px-4 text-right">Total Purchases:</td>
                   <td className="py-3 px-4 text-right font-mono font-bold">₹{filteredPurchases.reduce((acc, p) => acc + Number(p.totalAmount || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                   <td></td>
                 </tr>
@@ -1574,6 +1557,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                 <tr>
+                  <th className="py-3 px-4">S.No</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Category</th>
                   <th className="py-3 px-4">Description</th>
@@ -1585,13 +1569,14 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               <tbody className="divide-y divide-slate-100">
                 {filteredExpenses.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-10 text-center text-slate-400">
+                    <td colSpan={7} className="py-10 text-center text-slate-400">
                       No operating expenses recorded.
                     </td>
                   </tr>
                 ) : (
-                  paginate(filteredExpenses).map((e) => (
+                  paginate(filteredExpenses).map((e, idx) => (
                     <tr key={e.id} className="hover:bg-slate-50/60">
+                      <td className="py-3 px-4 text-slate-500 font-mono">{(reportPage - 1) * reportPageSize + idx + 1}</td>
                       <td className="py-3 px-4 text-slate-600">{new Date(e.expenseDate || e.createdAt).toLocaleDateString('en-IN')}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900">{e.category}</td>
                       <td className="py-3 px-4 text-slate-700">{e.description}</td>
@@ -1604,7 +1589,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
               </tbody>
               <tfoot className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-900 text-xs">
                 <tr>
-                  <td colSpan={5} className="py-3 px-4 text-right">Total Expenses:</td>
+                  <td colSpan={6} className="py-3 px-4 text-right">Total Expenses:</td>
                   <td className="py-3 px-4 text-right font-mono font-bold">₹{filteredExpenses.reduce((acc, e) => acc + Number(e.amount || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                 </tr>
               </tfoot>
@@ -1621,13 +1606,13 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                 <tr>
+                  <th className="py-3 px-4">S.No</th>
                   <th className="py-3 px-4">Date</th>
                   <th className="py-3 px-4">Worker Name</th>
                   <th className="py-3 px-4">Company</th>
                   <th className="py-3 px-4">Work Description</th>
                   <th className="py-3 px-4 text-right">Completed Qty</th>
                   <th className="py-3 px-4 text-right">Scrap Qty</th>
-                  <th className="py-3 px-4 text-center">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1638,31 +1623,24 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                     </td>
                   </tr>
                 ) : (
-                  paginate(filteredProduction).map((log) => (
+                  paginate(filteredProduction).map((log, idx) => (
                     <tr key={log.id} className="hover:bg-slate-50/60">
+                      <td className="py-3 px-4 text-slate-500 font-mono">{(reportPage - 1) * reportPageSize + idx + 1}</td>
                       <td className="py-3 px-4 text-slate-600">{new Date(log.workDate).toLocaleDateString('en-IN')}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900">{log.worker?.user?.fullName || 'Worker'}</td>
                       <td className="py-3 px-4 font-medium text-slate-800">{log.company?.name || '—'}</td>
                       <td className="py-3 px-4 text-slate-700">{log.description}</td>
                       <td className="py-3 px-4 text-right font-bold text-slate-900 font-mono">{log.quantityDone} pcs</td>
                       <td className="py-3 px-4 text-right text-rose-600 font-mono">{Number(log.quantityScrap || 0) > 0 ? `${log.quantityScrap} pcs` : '—'}</td>
-                      <td className="py-3 px-4 text-center">
-                        <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                          log.status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'
-                        }`}>
-                          {log.status}
-                        </span>
-                      </td>
                     </tr>
                   ))
                 )}
               </tbody>
               <tfoot className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-900 text-xs">
                 <tr>
-                  <td colSpan={4} className="py-3 px-4 text-right">Total Finished & Scrap:</td>
+                  <td colSpan={5} className="py-3 px-4 text-right">Total Finished & Scrap:</td>
                   <td className="py-3 px-4 text-right font-mono font-bold">{filteredProduction.reduce((acc, l) => acc + Number(l.quantityDone || 0), 0)} pcs</td>
                   <td className="py-3 px-4 text-right font-mono text-rose-600">{filteredProduction.reduce((acc, l) => acc + Number(l.quantityScrap || 0), 0)} pcs</td>
-                  <td></td>
                 </tr>
               </tfoot>
             </table>
@@ -1678,6 +1656,7 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
             <table className="w-full text-left text-xs text-slate-700">
               <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                 <tr>
+                  <th className="py-3 px-4">S.No</th>
                   <th className="py-3 px-4">Month</th>
                   <th className="py-3 px-4">Worker Name</th>
                   <th className="py-3 px-4">Employee ID</th>
@@ -1686,7 +1665,6 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                   <th className="py-3 px-4 text-right">Overtime Pay</th>
                   <th className="py-3 px-4 text-right">Extra Shifts</th>
                   <th className="py-3 px-4 text-right">Net Payout</th>
-                  <th className="py-3 px-4 text-center">Payment Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1697,8 +1675,9 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                     </td>
                   </tr>
                 ) : (
-                  paginate(filteredSalaries).map((sal) => (
+                  paginate(filteredSalaries).map((sal, idx) => (
                     <tr key={sal.id} className="hover:bg-slate-50/60">
+                      <td className="py-3 px-4 text-slate-500 font-mono">{(reportPage - 1) * reportPageSize + idx + 1}</td>
                       <td className="py-3 px-4 font-mono font-bold text-slate-900">{sal.monthYear}</td>
                       <td className="py-3 px-4 font-semibold text-slate-900">{sal.worker?.user?.fullName || 'Worker'}</td>
                       <td className="py-3 px-4 font-mono text-slate-600">{sal.worker?.employeeId || '—'}</td>
@@ -1707,22 +1686,14 @@ export default function ReportsManager({ session }: ReportsManagerProps) {
                       <td className="py-3 px-4 text-right font-mono text-emerald-700">+₹{Number(sal.approvedOtAmt || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                       <td className="py-3 px-4 text-right font-mono text-emerald-700">+₹{Number(sal.approvedShiftAmt || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                       <td className="py-3 px-4 text-right font-bold text-slate-900 font-mono">₹{Number(sal.netSalary || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                      <td className="py-3 px-4 text-center">
-                        <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-semibold border ${
-                          sal.isPaid ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'
-                        }`}>
-                          {sal.isPaid ? 'Paid' : 'Unpaid'}
-                        </span>
-                      </td>
                     </tr>
                   ))
                 )}
               </tbody>
               <tfoot className="bg-slate-50/90 border-t border-slate-200 font-semibold text-slate-900 text-xs">
                 <tr>
-                  <td colSpan={7} className="py-3 px-4 text-right">Total Net Payroll:</td>
+                  <td colSpan={8} className="py-3 px-4 text-right">Total Net Payroll:</td>
                   <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">₹{filteredSalaries.reduce((acc, s) => acc + Number(s.netSalary || 0), 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
-                  <td></td>
                 </tr>
               </tfoot>
             </table>

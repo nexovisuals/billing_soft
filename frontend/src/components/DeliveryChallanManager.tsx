@@ -702,7 +702,7 @@ export default function DeliveryChallanManager({ session }: DeliveryChallanManag
                   <tr key={dc.id} className="hover:bg-slate-50/60 transition-colors">
                     {/* DC Number */}
                     <td className="py-4 px-6 font-semibold text-slate-900 font-mono text-xs whitespace-nowrap">
-                      DC - {String(dc.dcNumber).padStart(3, '0')}
+                      {String(dc.dcNumber).padStart(3, '0')}
                     </td>
 
                     {/* Date */}

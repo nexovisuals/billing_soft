@@ -90,8 +90,27 @@ export default function InvoicePrintView({
     parseFloat(invoice.sgstAmount?.toString() || '0') +
     parseFloat(invoice.igstAmount?.toString() || '0');
 
+  const toWordsFallback = (num: number): string => {
+    const rounded = Math.round(num);
+    if (rounded === 0) return 'Rupees Zero Only';
+    const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    const twoDigits = (n: number): string => n < 20 ? ones[n] : tens[Math.floor(n / 10)] + (n % 10 ? ' ' + ones[n % 10] : '');
+    const threeDigits = (n: number): string => (n >= 100 ? ones[Math.floor(n / 100)] + ' Hundred ' : '') + twoDigits(n % 100);
+    let n = rounded;
+    const parts: string[] = [];
+    const crore = Math.floor(n / 10000000); n %= 10000000;
+    const lakh = Math.floor(n / 100000); n %= 100000;
+    const thousand = Math.floor(n / 1000); n %= 1000;
+    if (crore) parts.push(twoDigits(crore) + ' Crore');
+    if (lakh) parts.push(twoDigits(lakh) + ' Lakh');
+    if (thousand) parts.push(twoDigits(thousand) + ' Thousand');
+    if (n) parts.push(threeDigits(n).trim());
+    return `Rupees ${parts.join(' ').replace(/\s+/g, ' ').trim()} Only`;
+  };
+
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-sm flex items-start justify-center p-4 pt-14 pb-8">
       {/* Floating Toolbar - Non-printing */}
       <div className="fixed top-4 right-4 z-50 flex items-center gap-2 no-print">
         <button
@@ -227,27 +246,27 @@ export default function InvoicePrintView({
           </div>
 
           {/* Billable Line Items Table */}
-          <div className="border border-slate-900 border-t-0">
-            <table className="w-full border-collapse text-[11px]">
+          <div className="border border-slate-900 border-t-0 overflow-hidden">
+            <table className="w-full table-fixed border-collapse text-[11px]">
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-900 text-left font-semibold text-slate-900">
-                  <th className="py-2 px-2 border-r border-slate-900 w-10 text-center whitespace-nowrap">Sl.</th>
-                  <th className="py-2 px-3 border-r border-slate-900 whitespace-nowrap">Description of Goods / Services</th>
-                  <th className="py-2 px-2 border-r border-slate-900 w-20 text-center whitespace-nowrap">HSN/SAC</th>
-                  <th className="py-2 px-2 border-r border-slate-900 w-16 text-center whitespace-nowrap">GST %</th>
-                  <th className="py-2 px-2 border-r border-slate-900 w-24 text-right whitespace-nowrap">Quantity</th>
-                  <th className="py-2 px-2 border-r border-slate-900 w-20 text-right whitespace-nowrap">Rate (₹)</th>
-                  <th className="py-2 px-2 border-r border-slate-900 w-12 text-center whitespace-nowrap">Per</th>
-                  <th className="py-2 px-3 text-right w-28 whitespace-nowrap">Amount (₹)</th>
+                  <th className="py-2 px-1.5 border-r border-slate-900 w-[6%] text-center">Sl.</th>
+                  <th className="py-2 px-2.5 border-r border-slate-900 w-[33%]">Description of Goods / Services</th>
+                  <th className="py-2 px-1.5 border-r border-slate-900 w-[10%] text-center">HSN/SAC</th>
+                  <th className="py-2 px-1.5 border-r border-slate-900 w-[7%] text-center">GST %</th>
+                  <th className="py-2 px-2 border-r border-slate-900 w-[13%] text-right">Quantity</th>
+                  <th className="py-2 px-2 border-r border-slate-900 w-[10%] text-right">Rate (₹)</th>
+                  <th className="py-2 px-1.5 border-r border-slate-900 w-[7%] text-center">Per</th>
+                  <th className="py-2 px-2.5 text-right w-[14%]">Amount (₹)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {invoice.items.map((item, idx) => (
                   <tr key={idx} className="hover:bg-slate-50/50">
-                    <td className="py-2.5 px-2 border-r border-slate-900 text-center text-slate-600 align-top whitespace-nowrap">
+                    <td className="py-2.5 px-1.5 border-r border-slate-900 text-center text-slate-600 align-top">
                       {idx + 1}
                     </td>
-                    <td className="py-2.5 px-3 border-r border-slate-900 align-top whitespace-nowrap">
+                    <td className="py-2.5 px-2.5 border-r border-slate-900 align-top break-words">
                       <div className="font-semibold text-slate-950">{item.description}</div>
                       {item.partNumber && (
                         <div className="text-[10px] text-slate-600 font-medium mt-0.5">
@@ -258,22 +277,22 @@ export default function InvoicePrintView({
                         (CNC Job Work Machining Charges on customer raw material)
                       </div>
                     </td>
-                    <td className="py-2.5 px-2 border-r border-slate-900 text-center text-slate-800 align-top font-medium whitespace-nowrap">
+                    <td className="py-2.5 px-1.5 border-r border-slate-900 text-center text-slate-800 align-top font-medium">
                       {item.hsnSacCode || '998898'}
                     </td>
-                    <td className="py-2.5 px-2 border-r border-slate-900 text-center text-slate-800 align-top font-medium whitespace-nowrap">
+                    <td className="py-2.5 px-1.5 border-r border-slate-900 text-center text-slate-800 align-top font-medium">
                       {item.gstRate}%
                     </td>
-                    <td className="py-2.5 px-2 border-r border-slate-900 text-right font-semibold text-slate-900 align-top whitespace-nowrap">
+                    <td className="py-2.5 px-2 border-r border-slate-900 text-right font-semibold text-slate-900 align-top">
                       {parseFloat(item.quantity.toString()).toLocaleString('en-IN')} {item.uom}
                     </td>
-                    <td className="py-2.5 px-2 border-r border-slate-900 text-right text-slate-900 align-top font-medium whitespace-nowrap">
+                    <td className="py-2.5 px-2 border-r border-slate-900 text-right text-slate-900 align-top font-medium">
                       {parseFloat(item.rate.toString()).toFixed(2)}
                     </td>
-                    <td className="py-2.5 px-2 border-r border-slate-900 text-center text-slate-600 align-top whitespace-nowrap">
+                    <td className="py-2.5 px-1.5 border-r border-slate-900 text-center text-slate-600 align-top">
                       {item.uom}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-semibold text-slate-950 align-top whitespace-nowrap">
+                    <td className="py-2.5 px-2.5 text-right font-semibold text-slate-950 align-top">
                       {parseFloat(item.amount.toString()).toLocaleString('en-IN', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
@@ -285,14 +304,14 @@ export default function InvoicePrintView({
                 {/* Minimum spacing spacer row */}
                 {invoice.items.length < 5 && (
                   <tr className="h-20">
-                    <td className="border-r border-slate-900 whitespace-nowrap"></td>
-                    <td className="border-r border-slate-900 whitespace-nowrap"></td>
-                    <td className="border-r border-slate-900 whitespace-nowrap"></td>
-                    <td className="border-r border-slate-900 whitespace-nowrap"></td>
-                    <td className="border-r border-slate-900 whitespace-nowrap"></td>
-                    <td className="border-r border-slate-900 whitespace-nowrap"></td>
-                    <td className="border-r border-slate-900 whitespace-nowrap"></td>
-                    <td className="whitespace-nowrap"></td>
+                    <td className="border-r border-slate-900"></td>
+                    <td className="border-r border-slate-900"></td>
+                    <td className="border-r border-slate-900"></td>
+                    <td className="border-r border-slate-900"></td>
+                    <td className="border-r border-slate-900"></td>
+                    <td className="border-r border-slate-900"></td>
+                    <td className="border-r border-slate-900"></td>
+                    <td></td>
                   </tr>
                 )}
               </tbody>
@@ -300,14 +319,14 @@ export default function InvoicePrintView({
               {/* Subtotal / Taxable Value Row */}
               <tfoot>
                 <tr className="border-t-2 border-slate-900 bg-slate-50 font-semibold text-slate-950">
-                  <td colSpan={4} className="py-2 px-3 border-r border-slate-900 text-right uppercase tracking-wider whitespace-nowrap">
+                  <td colSpan={4} className="py-2 px-2.5 border-r border-slate-900 text-right uppercase tracking-wider">
                     Total Taxable Value
                   </td>
-                  <td className="py-2 px-2 border-r border-slate-900 text-right font-semibold whitespace-nowrap">
-                    {totalQuantity.toLocaleString('en-IN')} nos
+                  <td className="py-2 px-2 border-r border-slate-900 text-right font-semibold">
+                    {totalQuantity.toLocaleString('en-IN')} {invoice.items[0]?.uom || ''}
                   </td>
-                  <td colSpan={2} className="py-2 px-2 border-r border-slate-900 whitespace-nowrap"></td>
-                  <td className="py-2 px-3 text-right font-semibold text-xs whitespace-nowrap">
+                  <td colSpan={2} className="py-2 px-2 border-r border-slate-900"></td>
+                  <td className="py-2 px-2.5 text-right font-semibold text-[11px]">
                     ₹{parseFloat(invoice.taxableValue.toString()).toLocaleString('en-IN', {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
@@ -327,7 +346,7 @@ export default function InvoicePrintView({
                   Amount Chargeable (in words)
                 </span>
                 <p className="font-semibold text-slate-950 italic text-[11px] leading-relaxed">
-                  {amountInWords || invoice.amountInWords || 'Amount in words'}
+                  {amountInWords || invoice.amountInWords || toWordsFallback(parseFloat(invoice.totalAmount?.toString() || '0'))}
                 </p>
                 {taxInWords && (
                   <div className="mt-2 text-[10px] text-slate-600">

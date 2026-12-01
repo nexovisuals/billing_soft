@@ -260,6 +260,8 @@ export async function createDeliveryChallan(req: AuthRequest, res: Response): Pr
       const currentBalance = lastStock ? Number(lastStock.balance) : 0;
 
       const totalDispatchedPieces = data.items.reduce((sum, item) => sum + item.quantity, 0);
+      const firstUom = data.items[0]?.uom || 'nos';
+      const firstMaterialId = data.items[0]?.materialId || null;
 
       // Allocate Customer DCs in FIFO date order
       await allocateCustomerDCsFIFO(tx, createdDc.id, data.companyId, totalDispatchedPieces);
@@ -267,12 +269,13 @@ export async function createDeliveryChallan(req: AuthRequest, res: Response): Pr
       await tx.companyStockLedger.create({
         data: {
           companyId: data.companyId,
+          materialId: firstMaterialId,
           movementType: 'RETURNED_FINISHED',
           quantityIn: 0,
-          quantityOut: 0, // In CNC Job work, stock balance in kg is tracked; DC records finished parts count
+          quantityOut: 0,
           balance: currentBalance,
           referenceDcId: createdDc.id,
-          remarks: `Dispatched DC #${createdDc.dcNumber} (${totalDispatchedPieces} pcs) to ${company.name}`,
+          remarks: `Dispatched DC #${String(createdDc.dcNumber).padStart(3, '0')} (${totalDispatchedPieces} ${firstUom}) to ${company.name}`,
         },
       });
 

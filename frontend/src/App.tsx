@@ -43,6 +43,7 @@ import UserManager from './components/UserManager';
 import NotificationPopover from './components/NotificationPopover';
 import PwaInstallPrompt from './components/PwaInstallPrompt';
 import ReportsManager from './components/ReportsManager';
+import ErrorBoundary from './components/common/ErrorBoundary';
 
 // Grouped Navigation structure with expandable sub-pages
 interface NavSubItem {
@@ -596,7 +597,7 @@ export default function App() {
       {/* ──────────────────────────────────────────────────────────── */}
       {/* 3. MAIN DASHBOARD CONTENT AREA                               */}
       {/* ──────────────────────────────────────────────────────────── */}
-      <main className="flex-1 lg:pl-64 min-h-screen flex flex-col bg-white w-full max-w-full overflow-x-hidden min-w-0">
+      <main className="flex-1 lg:pl-64 min-h-screen flex flex-col bg-white w-full max-w-full overflow-x-clip min-w-0">
         {/* Top Minimal Bar */}
         <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-100 px-3.5 sm:px-6 lg:px-10 py-3 sm:py-4 flex items-center justify-between min-w-0">
           <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
@@ -638,6 +639,7 @@ export default function App() {
           {/* ──────────────────────────────────────────────────────────── */}
           {/* TAB CONTENT SWITCHER                                         */}
           {/* ──────────────────────────────────────────────────────────── */}
+          <ErrorBoundary resetKey={activeTab}>
           {activeTab === 'users' ? (
             <UserManager session={session} />
           ) : activeTab === 'companies' ? (
@@ -671,6 +673,7 @@ export default function App() {
           ) : (
             <AnalyticsDashboard session={session} onNavigateTab={handleSelectTab} />
           )}
+          </ErrorBoundary>
         </div>
       </main>
 

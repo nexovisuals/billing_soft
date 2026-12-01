@@ -44,6 +44,7 @@ export async function getUsers(req: AuthRequest, res: Response): Promise<void> {
       id: u.id,
       username: u.username,
       fullName: u.fullName,
+      plainPassword: u.plainPassword || null,
       role: u.role,
       isActive: u.isActive,
       createdAt: u.createdAt,
@@ -111,6 +112,7 @@ export async function createUser(req: AuthRequest, res: Response): Promise<void>
         data: {
           username,
           passwordHash,
+          plainPassword: password,
           fullName,
           role: role as Role,
           isActive: true,
@@ -190,8 +192,10 @@ export async function updateUser(req: AuthRequest, res: Response): Promise<void>
     }
 
     let passwordHash: string | undefined = undefined;
+    let plainPassword: string | undefined = undefined;
     if (password && password.trim().length >= 6) {
-      passwordHash = await bcrypt.hash(password.trim(), 10);
+      plainPassword = password.trim();
+      passwordHash = await bcrypt.hash(plainPassword, 10);
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -201,7 +205,7 @@ export async function updateUser(req: AuthRequest, res: Response): Promise<void>
           ...(fullName ? { fullName } : {}),
           ...(role ? { role: role as Role } : {}),
           ...(isActive !== undefined ? { isActive } : {}),
-          ...(passwordHash ? { passwordHash } : {}),
+          ...(passwordHash ? { passwordHash, plainPassword } : {}),
         },
       });
 

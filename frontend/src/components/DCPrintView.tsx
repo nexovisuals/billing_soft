@@ -65,7 +65,7 @@ export default function DCPrintView({ dc, onClose }: DCPrintViewProps) {
       {/* Printable Sheet (Standard A4 Portrait) */}
       <div
         id="dc-print-sheet"
-        className="bg-white w-full max-w-3xl rounded-2xl sm:rounded-3xl p-8 sm:p-12 shadow-dock border border-slate-200 text-slate-900 font-sans my-auto"
+        className="bg-white w-full max-w-[210mm] rounded-2xl p-8 sm:p-10 shadow-2xl border border-slate-200 text-slate-900 font-sans my-10 mx-auto"
       >
         {/* Header (Matching Shri Varshini Technologies reference sample) */}
         <div className="border-b-2 border-slate-900 pb-5 text-center">
@@ -142,21 +142,21 @@ export default function DCPrintView({ dc, onClose }: DCPrintViewProps) {
 
         {/* Itemized Goods Table */}
         <div className="mt-2 border border-slate-900 rounded-lg overflow-hidden">
-          <table className="w-full text-left text-xs">
+          <table className="w-full table-fixed text-left text-xs">
             <thead>
               <tr className="bg-slate-100 border-b border-slate-900 text-slate-900 font-semibold">
-                <th className="py-2.5 px-4 w-12 text-center whitespace-nowrap">S.No</th>
-                <th className="py-2.5 px-4 whitespace-nowrap">Description of Goods / Part Number</th>
-                <th className="py-2.5 px-4 w-28 text-right whitespace-nowrap">Quantity</th>
-                <th className="py-2.5 px-4 w-20 text-center whitespace-nowrap">Unit</th>
-                <th className="py-2.5 px-4 w-36 whitespace-nowrap">Remarks</th>
+                <th className="py-2.5 px-3 w-[8%] text-center">S.No</th>
+                <th className="py-2.5 px-3 w-[44%]">Description of Goods / Part Number</th>
+                <th className="py-2.5 px-3 w-[15%] text-right">Quantity</th>
+                <th className="py-2.5 px-3 w-[11%] text-center">Unit</th>
+                <th className="py-2.5 px-3 w-[22%]">Remarks</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {dc.items.map((item, index) => (
                 <tr key={item.id || index} className="min-h-[48px]">
-                  <td className="py-3 px-4 text-center font-medium text-slate-500 whitespace-nowrap">{index + 1}</td>
-                  <td className="py-3 px-4 whitespace-nowrap">
+                  <td className="py-3 px-3 text-center font-medium text-slate-500 align-top">{index + 1}</td>
+                  <td className="py-3 px-3 align-top break-words">
                     <div className="font-semibold text-slate-900">{item.description}</div>
                     {item.drawingNumber && (
                       <div className="text-[11px] text-slate-500 font-mono">
@@ -164,13 +164,13 @@ export default function DCPrintView({ dc, onClose }: DCPrintViewProps) {
                       </div>
                     )}
                   </td>
-                  <td className="py-3 px-4 text-right font-semibold text-slate-900 text-sm whitespace-nowrap">
+                  <td className="py-3 px-3 text-right font-semibold text-slate-900 text-sm align-top">
                     {Number(item.quantity).toLocaleString('en-IN')}
                   </td>
-                  <td className="py-3 px-4 text-center font-medium text-slate-700 uppercase whitespace-nowrap">
+                  <td className="py-3 px-3 text-center font-medium text-slate-700 uppercase align-top">
                     {item.uom}
                   </td>
-                  <td className="py-3 px-4 text-slate-600 text-[11px] whitespace-nowrap">
+                  <td className="py-3 px-3 text-slate-600 text-[11px] align-top break-words">
                     {item.remarks || '-'}
                   </td>
                 </tr>

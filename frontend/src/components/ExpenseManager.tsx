@@ -495,10 +495,6 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
         setFormError(`${prefix}Please select or specify an expense category`);
         return;
       }
-      if (!it.description.trim()) {
-        setFormError(`${prefix}Expense description is required`);
-        return;
-      }
       if (!it.amount || Number(it.amount) <= 0) {
         setFormError(`${prefix}Valid expense amount (> 0) is required`);
         return;
@@ -1451,12 +1447,10 @@ export default function ExpenseManager({ session, pageMode, defaultSubTab }: Exp
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1.5 uppercase tracking-wider">
-                  Description *
+                  Description
                 </label>
                 <input
                   type="text"
-                  required
-                  placeholder="e.g. October EB meter bill, lathe lubrication..."
                   value={item.description}
                   onChange={(e) => updateExpenseField(index, 'description', e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-xs text-slate-900 focus:border-slate-300 outline-none"

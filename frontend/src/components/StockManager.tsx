@@ -1,5 +1,5 @@
 import { API_BASE_URL } from '../config';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Plus,
@@ -496,32 +496,6 @@ export default function StockManager({ session }: StockManagerProps) {
     }
   };
 
-  // Helper: Calculate company balance in its original units
-  const getCompanyBalanceDisplay = (companyId: string, balance: number) => {
-    const compReceipts = receipts.filter((r) => r.company?.id === companyId);
-    if (compReceipts.length === 0) {
-      return `${balance.toLocaleString('en-IN', { maximumFractionDigits: 1 })}`;
-    }
-
-    const compTotalInward = compReceipts.reduce((sum, r) => sum + Number(r.quantity || 0), 0);
-    if (compTotalInward <= 0) return `${balance.toLocaleString('en-IN')}`;
-
-    const ratio = balance > 0 ? balance / compTotalInward : 0;
-    const unitTotals: Record<string, number> = {};
-    compReceipts.forEach((r) => {
-      const uom = (r.uom || 'units').trim();
-      const netQty = Number(r.quantity || 0) * ratio;
-      unitTotals[uom] = (unitTotals[uom] || 0) + netQty;
-    });
-
-    const entries = Object.entries(unitTotals).filter(([_, qty]) => Math.round(qty * 100) / 100 > 0);
-    if (entries.length === 0) return '0';
-
-    return entries
-      .map(([unit, qty]) => `${qty.toLocaleString('en-IN', { maximumFractionDigits: 1 })} ${unit}`)
-      .join(' • ');
-  };
-
   // Helper: Extract original unit for each ledger entry
   const getLedgerRowUnit = (row: StockLedgerEntry, companyId?: string): string => {
     const remarks = row.remarks || '';
@@ -567,6 +541,39 @@ export default function StockManager({ session }: StockManagerProps) {
     }
 
     return '';
+  };
+
+  // Helper: Calculate exact per-unit company balance (never mix tonnes + nos)
+  const computeUnitLedgerBalances = (entries: StockLedgerEntry[], companyId: string) => {
+    const chronological = [...entries].sort(
+      (a, b) => new Date(a.transactionDate).getTime() - new Date(b.transactionDate).getTime()
+    );
+    const unitTotals: Record<string, number> = {};
+    const rowBalanceMap: Record<string, number> = {};
+
+    chronological.forEach((row) => {
+      const unit = getLedgerRowUnit(row, companyId) || 'units';
+      const inQty = Number(row.quantityIn || 0);
+      const outQty = Number(row.quantityOut || 0);
+      unitTotals[unit] = Math.round(((unitTotals[unit] || 0) + inQty - outQty) * 1000) / 1000;
+      rowBalanceMap[row.id] = Math.max(0, unitTotals[unit]);
+    });
+
+    return { unitTotals, rowBalanceMap };
+  };
+
+  const { unitTotals: ledgerUnitTotals, rowBalanceMap: ledgerRowBalances } = useMemo(
+    () => computeUnitLedgerBalances(ledgerEntries, selectedCompanyId),
+    [ledgerEntries, selectedCompanyId, receipts]
+  );
+
+  const getCompanyBalanceDisplay = (_companyId: string, _balance: number) => {
+    const entries = Object.entries(ledgerUnitTotals).filter(([_, qty]) => Math.round(qty * 1000) / 1000 > 0);
+    if (entries.length === 0) return '0';
+
+    return entries
+      .map(([unit, qty]) => `${qty.toLocaleString('en-IN', { maximumFractionDigits: 3 })} ${unit}`)
+      .join(' • ');
   };
 
   const filteredReceipts = receipts.filter(r =>
@@ -889,6 +896,7 @@ export default function StockManager({ session }: StockManagerProps) {
                   ) : (
                     ledgerPagination.paginatedItems.map((row) => {
                       const rowUnit = getLedgerRowUnit(row, selectedCompanyId);
+                      const unitBal = ledgerRowBalances[row.id] ?? Number(row.balance);
                       return (
                         <tr key={row.id} className="hover:bg-slate-50/60 transition-colors">
                           <td className="py-3.5 px-6 text-slate-500 font-normal whitespace-nowrap">
@@ -929,7 +937,7 @@ export default function StockManager({ session }: StockManagerProps) {
                             {Number(row.quantityOut) > 0 ? `-${Number(row.quantityOut).toLocaleString('en-IN')}${rowUnit ? ' ' + rowUnit : ''}` : '-'}
                           </td>
                           <td className="py-3.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
-                            {Number(row.balance).toLocaleString('en-IN')}{rowUnit ? ' ' + rowUnit : ''}
+                            {unitBal.toLocaleString('en-IN', { maximumFractionDigits: 3 })}{rowUnit ? ' ' + rowUnit : ''}
                           </td>
                           <td className="py-3.5 px-6 text-slate-500 font-normal whitespace-nowrap">
                             {row.remarks || '-'}

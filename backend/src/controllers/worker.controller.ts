@@ -273,7 +273,7 @@ export async function getWorkerProfiles(req: AuthRequest, res: Response): Promis
   try {
     const workers = await prisma.workerProfile.findMany({
       include: {
-        user: { select: { id: true, username: true, fullName: true, isActive: true } },
+        user: { select: { id: true, username: true, fullName: true, isActive: true, plainPassword: true } },
         _count: { select: { dailyWork: true } },
       },
       orderBy: { employeeId: 'asc' },
@@ -317,6 +317,7 @@ export async function createWorkerProfile(req: AuthRequest, res: Response): Prom
         data: {
           username,
           passwordHash,
+          plainPassword: password,
           fullName,
           role: Role.WORKER,
         },
@@ -461,6 +462,7 @@ export async function updateWorkerProfile(req: AuthRequest, res: Response): Prom
       if (fullName) userUpdate.fullName = fullName;
       if (password && password.length >= 6) {
         userUpdate.passwordHash = await bcryptjs.hash(password, 10);
+        userUpdate.plainPassword = password;
       }
 
       if (Object.keys(userUpdate).length > 0) {

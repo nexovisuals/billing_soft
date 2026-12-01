@@ -21,7 +21,7 @@ const purchaseSchema = z.object({
 
 const otherExpenseSchema = z.object({
   category: z.string().min(1, 'Category is required'),
-  description: z.string().min(1, 'Description is required'),
+  description: z.string().optional().default(''),
   amount: z.number().min(1, 'Amount must be greater than 0'),
   expenseDate: z.string().optional(),
   paymentMode: z.string().optional().nullable(),
